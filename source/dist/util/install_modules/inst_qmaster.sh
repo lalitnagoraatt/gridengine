@@ -1855,7 +1855,9 @@ GetJvmLib()
    # Not found, let's try a java based detection
    if [ -z "$jvm_lib_path" ]; then
       FLAGS=""
-      if [ x`echo $SGE_ARCH | grep 64` != x ]; then
+      # -d64 selects the 64-bit JVM on JDK <= 8; JDK 10+ rejects the option
+      if [ x`echo $SGE_ARCH | grep 64` != x ] && \
+         $java_bin -d64 -version >/dev/null 2>&1; then
          FLAGS="-d64"
       fi         
       jvm_lib_path=`$java_bin $FLAGS -jar $SGE_ROOT/util/DetectJvmLibrary.jar 2>/dev/null`
@@ -1878,7 +1880,9 @@ IsJavaBinSuitable()
    check=$3
    
    JAVA_VERSION=`$java_bin -version 2>&1 | head -1`
-   JAVA_VERSION=`echo $JAVA_VERSION | awk '$3 ~ /"1.[45678]/ {print $3}' 2>/dev/null | sed -e "s/\"//g" 2>/dev/null`
+   # JDK <= 8: 'java version "1.8.0_x"'; JDK 9+: 'openjdk version "21.0.x"'
+   # (Rocky Linux 9 / JDK 21 port: the old filter only accepted 1.4 - 1.8)
+   JAVA_VERSION=`echo $JAVA_VERSION | awk '$2 == "version" {print $3}' 2>/dev/null | sed -e "s/\"//g" 2>/dev/null`
    NUM_JAVA_VERSION=`JavaVersionString2Num $JAVA_VERSION`     
    if [ $NUM_JAVA_VERSION -ge $NUM_MIN_JAVA_VERSION ]; then
       if [ "$check" = "jvm" ]; then
@@ -2088,6 +2092,9 @@ GetJvmLibFromJavaHome() {
    esac
    if [ -f $java_home/$suffix ]; then
       echo $java_home/$suffix
+   elif [ -f $java_home/lib/server/libjvm.so ]; then
+      # JDK 9+ layout (no per-CPU directory), e.g. OpenJDK 21 on Rocky Linux 9
+      echo $java_home/lib/server/libjvm.so
    fi
 }
 

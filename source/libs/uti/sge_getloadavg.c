@@ -132,15 +132,17 @@
 #  include <sys/sched.h>
 #  include <sys/param.h>
 #  include <sys/sysctl.h>
-#elif defined(AIX51)
+#elif defined(AIX51) && defined(_AIX)
 #  include <sys/sysinfo.h>
 #  include <nlist.h>
-
 #if defined(HAS_AIX5_PERFLIB)
 #  include <sys/proc.h>
 #  include <libperfstat.h>
 #endif
-
+#elif defined(AIX51)
+   /* AIX -> Linux: <nlist.h> and <libperfstat.h> do not exist on Linux;
+    * the perfstat load average is read from /proc/loadavg instead */
+#  include <stdio.h>
 #endif
 
 #define KERNEL_TO_USER_AVG(x) ((double)x/SGE_FSCALE)
@@ -969,8 +971,33 @@ int nelem
    }
 }
 
-#elif defined(HAS_AIX5_PERFLIB)
+#elif defined(HAS_AIX5_PERFLIB) && !defined(_AIX)
+/*
+ * AIX -> Linux translation of the perfstat_cpu_total() load average below.
+ * AIX perfstat returns loadavg[0..2] as fixed point values scaled by
+ * 1 << SBITS; Linux exports the same 1/5/15 minute averages as decimal
+ * numbers in /proc/loadavg.
+ */
+static int get_load_avg(double loadv[], int nelem)
+{
+   FILE *fp;
+   double avg[3];
+   int i;
 
+   if ((fp = fopen("/proc/loadavg", "r")) == NULL) {
+      return -1;
+   }
+   if (fscanf(fp, "%lf %lf %lf", &avg[0], &avg[1], &avg[2]) != 3) {
+      fclose(fp);
+      return -1;
+   }
+   fclose(fp);
+   for (i = 0; i < nelem && i < 3; i++) {
+      loadv[i] = avg[i];
+   }
+   return 0;
+}
+#elif defined(HAS_AIX5_PERFLIB)
 static int get_load_avg(double loadv[], int nelem)
 {
    perfstat_cpu_total_t    cpu_total_buffer;

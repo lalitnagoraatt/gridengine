@@ -63,12 +63,18 @@
     </target>    
     
     <target name="javah" depends="cullconv.jar">
-        <javah outputFile="build/cullconv.h">
-            <class name="com.sun.grid.cull.CullConstantConverter"/>
-            <classpath>
-                <pathelement location="${cullconv.jar}"/>
-            </classpath>
-        </javah>    
+        <!-- Rocky Linux 9 / JDK 21 port: javah was removed in JDK 10 -->
+        <mkdir dir="build/jni_headers"/>
+        <mkdir dir="build/jni_headers_classes"/>
+        <javac srcdir="src" destdir="build/jni_headers_classes"
+               nativeheaderdir="build/jni_headers"
+               includes="com/sun/grid/cull/CullConstantConverter.java"
+               classpath="${cullconv.jar}" includeantruntime="false"
+               source="${jgdi.javac.source}" target="${jgdi.javac.target}"/>
+        <touch file="build/cullconv.h"/>
+        <concat destfile="build/cullconv.h" append="false">
+            <fileset dir="build/jni_headers" includes="*.h"/>
+        </concat>    
     </target>
     
     

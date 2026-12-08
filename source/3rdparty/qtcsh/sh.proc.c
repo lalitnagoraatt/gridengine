@@ -51,7 +51,8 @@ RCSID("$Id: sh.proc.c,v 1.2 2005/01/19 11:12:51 ernst Exp $")
 # define HZ 16
 #endif /* aiws */
 
-#if defined(_BSD) || (defined(IRIS4D) && __STDC__) || defined(__lucid) || defined(linux)
+/* Rocky Linux 9 port: glibc >= 2.24 removed 'union wait'; use int status */
+#if defined(_BSD) || (defined(IRIS4D) && __STDC__) || defined(__lucid) || (defined(linux) && !defined(__GLIBC__))
 # define BSDWAIT
 #endif /* _BSD || (IRIS4D && __STDC__) || __lucid || linux */
 #ifndef WTERMSIG

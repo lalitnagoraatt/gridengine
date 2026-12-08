@@ -106,6 +106,13 @@
 #define OPENSSL_CONST const
 #endif
 
+/* Rocky Linux 9 / OpenSSL 3 port: see the compat block below the function
+ * pointer table. STACK was renamed OPENSSL_STACK in OpenSSL 1.1.0. */
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+#define CL_SSL_OPENSSL_1_1_API
+typedef OPENSSL_STACK STACK;
+#endif
+
 
 #define cl_com_ssl_func__SSL_CTX_set_mode(ctx,op) \
 	cl_com_ssl_func__SSL_CTX_ctrl((ctx),SSL_CTRL_MODE,(op),NULL)
@@ -142,7 +149,9 @@
  * after commlib case specific timeouts.
  *
  */
-#if defined(HPUX) || defined(AIX)
+/* the retry workaround is for the AIX OpenSSL thread bug only; on Linux
+ * (including the AIX code path built on Linux) real errors must surface */
+#if defined(HPUX) || (defined(AIX) && defined(_AIX))
 #define CL_COM_ENABLE_SSL_THREAD_RETRY_BUGFIX
 #endif
 
@@ -270,6 +279,78 @@ static void                 (*cl_com_ssl_func__X509_STORE_free)                 
    (void *(*)())cl_com_ssl_func__d2i_X509,PEM_STRING_X509,bp,(void **)x,cb,u)
 #define  cl_com_ssl_func__PEM_read_bio_PrivateKey(bp,x,cb,u) (EVP_PKEY *)cl_com_ssl_func__PEM_ASN1_read_bio( \
    (void *(*)())cl_com_ssl_func__d2i_AutoPrivateKey,PEM_STRING_EVP_PKEY,bp,(void **)x,cb,u)
+
+/* X509_STORE_CTX is opaque since OpenSSL 1.1.0 and must be heap allocated
+ * (X509_STORE_CTX_new/X509_STORE_CTX_free exist in every OpenSSL version) */
+static void                 (*cl_com_ssl_func__X509_STORE_CTX_free)                 (X509_STORE_CTX *ctx);
+
+/*
+ * Rocky Linux 9 / OpenSSL 3 port
+ * ==============================
+ * OpenSSL 1.1.0 removed or replaced several functions this file loads with
+ * dlsym() (and uses directly in the static variant):
+ *
+ *   CRYPTO_set_id_callback, CRYPTO_set_locking_callback, CRYPTO_num_locks
+ *        removed, OpenSSL >= 1.1.0 does its own thread locking
+ *   SSL_library_init, SSL_load_error_strings      -> OPENSSL_init_ssl()
+ *   ERR_free_strings                              -> removed (no-op)
+ *   SSLv23_method                                 -> TLS_method
+ *   sk_num, sk_value                              -> OPENSSL_sk_num/_value
+ *   X509_STORE_get_by_subject                     -> X509_STORE_CTX_get_by_subject
+ *   X509_OBJECT_free_contents                     -> removed (unused here)
+ *   SSL_get_peer_certificate (3.0)                -> SSL_get1_peer_certificate
+ *   SSL_CTRL_OPTIONS for SSL_[CTX_]{get,set}_options -> real functions
+ *
+ * The removed functions get small compat implementations so the rest of
+ * the commlib code is unchanged.
+ */
+#ifdef CL_SSL_OPENSSL_1_1_API
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+typedef uint64_t cl_com_ssl_options_t;
+#else
+typedef unsigned long cl_com_ssl_options_t;
+#endif
+static int                  (*cl_com_ssl_func__OPENSSL_init_ssl)                    (uint64_t opts, const OPENSSL_INIT_SETTINGS *settings);
+static cl_com_ssl_options_t (*cl_com_ssl_func__SSL_CTX_get_options_fn)              (const SSL_CTX *ctx);
+static cl_com_ssl_options_t (*cl_com_ssl_func__SSL_CTX_set_options_fn)              (SSL_CTX *ctx, cl_com_ssl_options_t op);
+static cl_com_ssl_options_t (*cl_com_ssl_func__SSL_get_options_fn)                  (const SSL *ssl);
+static cl_com_ssl_options_t (*cl_com_ssl_func__SSL_set_options_fn)                  (SSL *ssl, cl_com_ssl_options_t op);
+
+#undef cl_com_ssl_func__SSL_CTX_set_options
+#undef cl_com_ssl_func__SSL_CTX_get_options
+#undef cl_com_ssl_func__SSL_set_options
+#undef cl_com_ssl_func__SSL_get_options
+#define cl_com_ssl_func__SSL_CTX_set_options(ctx,op) ((long)cl_com_ssl_func__SSL_CTX_set_options_fn((ctx),(cl_com_ssl_options_t)(op)))
+#define cl_com_ssl_func__SSL_CTX_get_options(ctx)    ((long)cl_com_ssl_func__SSL_CTX_get_options_fn((ctx)))
+#define cl_com_ssl_func__SSL_set_options(ssl,op)     ((long)cl_com_ssl_func__SSL_set_options_fn((ssl),(cl_com_ssl_options_t)(op)))
+#define cl_com_ssl_func__SSL_get_options(ssl)        ((long)cl_com_ssl_func__SSL_get_options_fn((ssl)))
+
+/* CRYPTO_free() has file/line arguments since OpenSSL 1.1.0 */
+#undef cl_com_ssl_func__OPENSSL_free
+#define cl_com_ssl_func__OPENSSL_free(addr) \
+   ((void (*)(void *, const char *, int))cl_com_ssl_func__CRYPTO_free)((addr), __FILE__, __LINE__)
+
+static void cl_com_ssl_compat_CRYPTO_set_id_callback(unsigned long (*id_function)(void)) {
+   (void) id_function;
+}
+static void cl_com_ssl_compat_CRYPTO_set_locking_callback(void (*locking_function)(int mode, int n, const char *file, int line)) {
+   (void) locking_function;
+}
+static int cl_com_ssl_compat_CRYPTO_num_locks(void) {
+   return 1; /* commlib allocates this many mutexes; they are not used */
+}
+static void cl_com_ssl_compat_ERR_free_strings(void) {
+}
+static int cl_com_ssl_compat_SSL_library_init(void) {
+   return cl_com_ssl_func__OPENSSL_init_ssl(0, NULL);
+}
+static void cl_com_ssl_compat_SSL_load_error_strings(void) {
+   cl_com_ssl_func__OPENSSL_init_ssl(OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS, NULL);
+}
+static void cl_com_ssl_compat_X509_OBJECT_free_contents(X509_OBJECT *a) {
+   (void) a;
+}
+#endif /* OPENSSL_VERSION_NUMBER >= 0x10100000L */
 
 static PKCS8_PRIV_KEY_INFO* cl_com_ssl_func__PEM_read_bio_PKCS8_PRIV_KEY_INFO(BIO *bp, PKCS8_PRIV_KEY_INFO **x, pem_password_cb *cb, void *u)
 { 
@@ -538,7 +619,17 @@ static int cl_com_ssl_set_default_mode(SSL_CTX *ctx, SSL *ssl) {
     * see: http://www.openssl.org/docs/apps/ciphers.html#
     * test this cipher string with openssl ciphers -v "RC4-MD5:NULL-MD5" command 
     */
+#ifdef CL_SSL_OPENSSL_1_1_API
+   /*
+    * Rocky Linux 9 / OpenSSL 3 port: RC4-MD5 and NULL-MD5 are not built into
+    * OpenSSL 3 (RC4 is legacy, MD5 MACs and NULL ciphers are rejected at
+    * the default security level 2), so SSL_CTX_set_cipher_list() failed and
+    * no CSP connection could be set up. Use strong TLS 1.2 ciphers.
+    */
+   const char* commlib_ciphers_string = "HIGH:!aNULL:!eNULL:!MD5:!RC4:!3DES";
+#else
    const char* commlib_ciphers_string = "RC4-MD5:NULL-MD5"; /* "RC4-MD5:NULL-MD5"; */ /* or "DEFAULT" */
+#endif
 
    if (ctx != NULL) {
       CL_LOG(CL_LOG_INFO,"setting CTX object defaults");      
@@ -657,7 +748,7 @@ static int cl_com_ssl_set_default_mode(SSL_CTX *ctx, SSL *ssl) {
 static int ssl_callback_SSLVerify_CRL(int ok, X509_STORE_CTX *ctx, cl_com_ssl_private_t* private) {
    X509 *cert = NULL;
    X509_LOOKUP *lookup = NULL;
-   X509_STORE_CTX verify_ctx;
+   X509_STORE_CTX *verify_ctx = NULL; /* opaque since OpenSSL 1.1.0 */
    int err;
    int is_ok = true; 
    SGE_STRUCT_STAT stat_buffer;
@@ -718,20 +809,25 @@ static int ssl_callback_SSLVerify_CRL(int ok, X509_STORE_CTX *ctx, cl_com_ssl_pr
    cert = cl_com_ssl_func__X509_STORE_CTX_get_current_cert(ctx);
    if (is_ok == true && cert != NULL) {
        /* X509_STORE_CTX_init did not return an error condition in prior versions */
-       if (cl_com_ssl_func__X509_STORE_CTX_init(&verify_ctx, private->ssl_crl_data->store, cert, NULL) != 1) {
+       verify_ctx = cl_com_ssl_func__X509_STORE_CTX_new();
+       if (verify_ctx == NULL ||
+           cl_com_ssl_func__X509_STORE_CTX_init(verify_ctx, private->ssl_crl_data->store, cert, NULL) != 1) {
           CL_LOG(CL_LOG_ERROR, "Error initializing verification context");
           is_ok = false;
        } else {
           /* verify the certificate */
-          if (cl_com_ssl_func__X509_verify_cert(&verify_ctx) != 1) {
+          if (cl_com_ssl_func__X509_verify_cert(verify_ctx) != 1) {
              is_ok = false;
           }
        }
-       if (is_ok == false) {
-           err = cl_com_ssl_func__X509_STORE_CTX_get_error(&verify_ctx);
+       if (is_ok == false && verify_ctx != NULL) {
+           err = cl_com_ssl_func__X509_STORE_CTX_get_error(verify_ctx);
            cl_com_ssl_func__X509_STORE_CTX_set_error(ctx, err);
        }
-       cl_com_ssl_func__X509_STORE_CTX_cleanup(&verify_ctx);
+       if (verify_ctx != NULL) {
+           cl_com_ssl_func__X509_STORE_CTX_cleanup(verify_ctx);
+           cl_com_ssl_func__X509_STORE_CTX_free(verify_ctx);
+       }
    } else {
       if (is_ok == false) {
          CL_LOG(CL_LOG_ERROR,"X509 store is not valid");
@@ -983,6 +1079,7 @@ static int cl_com_ssl_destroy_symbol_table(void) {
       cl_com_ssl_func__X509_STORE_CTX_new = NULL;
       cl_com_ssl_func__X509_STORE_CTX_init = NULL;
       cl_com_ssl_func__X509_STORE_CTX_cleanup = NULL;
+      cl_com_ssl_func__X509_STORE_CTX_free = NULL;
       cl_com_ssl_func__X509_verify_cert = NULL;
       cl_com_ssl_func__X509_STORE_CTX_get_error = NULL;
       cl_com_ssl_func__ERR_print_errors_fp = NULL;
@@ -1113,26 +1210,41 @@ static int cl_com_ssl_build_symbol_table(void) {
 
 
       /* setting up crypto function pointers */
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* CRYPTO_set_id_callback: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__CRYPTO_set_id_callback = cl_com_ssl_compat_CRYPTO_set_id_callback;
+#else
       func_name = "CRYPTO_set_id_callback";
       cl_com_ssl_func__CRYPTO_set_id_callback = (void (*)(unsigned long (*)(void)))dlsym(cl_com_ssl_crypto_handle, func_name);
       if ( cl_com_ssl_func__CRYPTO_set_id_callback == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* CRYPTO_set_locking_callback: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__CRYPTO_set_locking_callback = cl_com_ssl_compat_CRYPTO_set_locking_callback;
+#else
       func_name = "CRYPTO_set_locking_callback";
       cl_com_ssl_func__CRYPTO_set_locking_callback = (void (*) (void (*)(int , int , const char *, int ))) dlsym(cl_com_ssl_crypto_handle, func_name);
       if ( cl_com_ssl_func__CRYPTO_set_locking_callback == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* CRYPTO_num_locks: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__CRYPTO_num_locks = cl_com_ssl_compat_CRYPTO_num_locks;
+#else
       func_name = "CRYPTO_num_locks";
       cl_com_ssl_func__CRYPTO_num_locks = (int (*) (void))   dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__CRYPTO_num_locks == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
       func_name = "ERR_get_error";
       cl_com_ssl_func__ERR_get_error = (unsigned long (*)(void)) dlsym(cl_com_ssl_crypto_handle, func_name);
@@ -1148,12 +1260,17 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* ERR_free_strings: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__ERR_free_strings = cl_com_ssl_compat_ERR_free_strings;
+#else
       func_name = "ERR_free_strings";
       cl_com_ssl_func__ERR_free_strings = (void (*)(void))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__ERR_free_strings == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
       func_name = "ERR_clear_error";
       cl_com_ssl_func__ERR_clear_error = (void (*)(void))dlsym(cl_com_ssl_crypto_handle, func_name);
@@ -1225,7 +1342,11 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      func_name = "TLS_method"; /* was SSLv23_method */
+#else
       func_name = "SSLv23_method";
+#endif
       cl_com_ssl_func__SSLv23_method = (SSL_METHOD* (*)(void))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__SSLv23_method == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
@@ -1267,19 +1388,61 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* SSL_library_init: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__SSL_library_init = cl_com_ssl_compat_SSL_library_init;
+#else
       func_name = "SSL_library_init";
       cl_com_ssl_func__SSL_library_init = (int (*)(void))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__SSL_library_init == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* SSL_load_error_strings: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__SSL_load_error_strings = cl_com_ssl_compat_SSL_load_error_strings;
+#else
       func_name = "SSL_load_error_strings";
       cl_com_ssl_func__SSL_load_error_strings = (void (*)(void))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__SSL_load_error_strings == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
+#ifdef CL_SSL_OPENSSL_1_1_API
+      func_name = "OPENSSL_init_ssl";
+      cl_com_ssl_func__OPENSSL_init_ssl = (int (*)(uint64_t, const OPENSSL_INIT_SETTINGS *))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__OPENSSL_init_ssl == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
+      func_name = "SSL_CTX_get_options";
+      cl_com_ssl_func__SSL_CTX_get_options_fn = (cl_com_ssl_options_t (*)(const SSL_CTX *))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__SSL_CTX_get_options_fn == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
+      func_name = "SSL_CTX_set_options";
+      cl_com_ssl_func__SSL_CTX_set_options_fn = (cl_com_ssl_options_t (*)(SSL_CTX *, cl_com_ssl_options_t))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__SSL_CTX_set_options_fn == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
+      func_name = "SSL_get_options";
+      cl_com_ssl_func__SSL_get_options_fn = (cl_com_ssl_options_t (*)(const SSL *))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__SSL_get_options_fn == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
+      func_name = "SSL_set_options";
+      cl_com_ssl_func__SSL_set_options_fn = (cl_com_ssl_options_t (*)(SSL *, cl_com_ssl_options_t))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__SSL_set_options_fn == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
+#endif
 
       func_name = "SSL_new";
       cl_com_ssl_func__SSL_new = (SSL* (*)(SSL_CTX *ctx))dlsym(cl_com_ssl_crypto_handle, func_name);
@@ -1337,7 +1500,11 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+      func_name = "SSL_get1_peer_certificate"; /* was SSL_get_peer_certificate */
+#else
       func_name = "SSL_get_peer_certificate";
+#endif
       cl_com_ssl_func__SSL_get_peer_certificate = (X509* (*)(SSL *s))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__SSL_get_peer_certificate == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
@@ -1623,6 +1790,12 @@ static int cl_com_ssl_build_symbol_table(void) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+      func_name = "X509_STORE_CTX_free";
+      cl_com_ssl_func__X509_STORE_CTX_free = (void (*)(X509_STORE_CTX *ctx))dlsym(cl_com_ssl_crypto_handle, func_name);
+      if (cl_com_ssl_func__X509_STORE_CTX_free == NULL) {
+         CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
+         had_errors++;
+      }
 
       func_name = "X509_verify_cert";
       cl_com_ssl_func__X509_verify_cert = (int (*)(X509_STORE_CTX *ctx))dlsym(cl_com_ssl_crypto_handle, func_name);
@@ -1715,21 +1888,33 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      func_name = "OPENSSL_sk_num"; /* was sk_num */
+#else
       func_name = "sk_num";
+#endif
       cl_com_ssl_func__sk_num = (int (*)(const STACK *))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__sk_num == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
 
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      func_name = "OPENSSL_sk_value"; /* was sk_value */
+#else
       func_name = "sk_value";
+#endif
       cl_com_ssl_func__sk_value = (char* (*)(const STACK *, int))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__sk_value == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
 
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      func_name = "X509_STORE_CTX_get_by_subject"; /* was X509_STORE_get_by_subject */
+#else
       func_name = "X509_STORE_get_by_subject";
+#endif
       cl_com_ssl_func__X509_STORE_get_by_subject = (int (*)(X509_STORE_CTX *vs,int type,X509_NAME *name, X509_OBJECT *ret))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__X509_STORE_get_by_subject == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
@@ -1750,12 +1935,17 @@ static int cl_com_ssl_build_symbol_table(void) {
          had_errors++;
       }
 
+#ifdef CL_SSL_OPENSSL_1_1_API
+      /* X509_OBJECT_free_contents: removed in OpenSSL 1.1.0, see compat block */
+      cl_com_ssl_func__X509_OBJECT_free_contents = cl_com_ssl_compat_X509_OBJECT_free_contents;
+#else
       func_name = "X509_OBJECT_free_contents";
       cl_com_ssl_func__X509_OBJECT_free_contents = (void (*)(X509_OBJECT *a))dlsym(cl_com_ssl_crypto_handle, func_name);
       if (cl_com_ssl_func__X509_OBJECT_free_contents == NULL) {
          CL_LOG_STR(CL_LOG_ERROR,"dlsym error: can't get function address:", func_name);
          had_errors++;
       }
+#endif
 
       func_name = "X509_get_serialNumber";
       cl_com_ssl_func__X509_get_serialNumber = (ASN1_INTEGER* (*)(X509 *x))dlsym(cl_com_ssl_crypto_handle, func_name);
@@ -1844,13 +2034,29 @@ static int cl_com_ssl_build_symbol_table(void) {
 
 
       /* setting up crypto function pointers */
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__CRYPTO_set_id_callback = cl_com_ssl_compat_CRYPTO_set_id_callback;
+#else
       cl_com_ssl_func__CRYPTO_set_id_callback              = CRYPTO_set_id_callback;
+#endif
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__CRYPTO_set_locking_callback = cl_com_ssl_compat_CRYPTO_set_locking_callback;
+#else
       cl_com_ssl_func__CRYPTO_set_locking_callback         = CRYPTO_set_locking_callback;
+#endif
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__CRYPTO_num_locks = cl_com_ssl_compat_CRYPTO_num_locks;
+#else
       cl_com_ssl_func__CRYPTO_num_locks                    = CRYPTO_num_locks;
+#endif
       cl_com_ssl_func__ERR_get_error                       = ERR_get_error;
       cl_com_ssl_func__ERR_error_string_n                  = ERR_error_string_n;
       cl_com_ssl_func__ERR_clear_error                     = ERR_clear_error;
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__ERR_free_strings = cl_com_ssl_compat_ERR_free_strings;
+#else
       cl_com_ssl_func__ERR_free_strings                    = ERR_free_strings;
+#endif
       cl_com_ssl_func__BIO_free                            = BIO_free;
       cl_com_ssl_func__BIO_new_fp                          = BIO_new_fp;
       cl_com_ssl_func__BIO_new_socket                      = BIO_new_socket;
@@ -1866,8 +2072,16 @@ static int cl_com_ssl_build_symbol_table(void) {
       cl_com_ssl_func__SSL_CTX_use_PrivateKey_file         = SSL_CTX_use_PrivateKey_file;
       cl_com_ssl_func__SSL_CTX_use_PrivateKey              = SSL_CTX_use_PrivateKey;
       cl_com_ssl_func__SSL_CTX_load_verify_locations       = SSL_CTX_load_verify_locations;
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__SSL_library_init = cl_com_ssl_compat_SSL_library_init;
+#else
       cl_com_ssl_func__SSL_library_init                    = SSL_library_init;
+#endif
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__SSL_load_error_strings = cl_com_ssl_compat_SSL_load_error_strings;
+#else
       cl_com_ssl_func__SSL_load_error_strings              = SSL_load_error_strings;
+#endif
       cl_com_ssl_func__SSL_new                             = SSL_new;
       cl_com_ssl_func__SSL_connect                         = SSL_connect;
       cl_com_ssl_func__SSL_shutdown                        = SSL_shutdown;
@@ -1903,6 +2117,13 @@ static int cl_com_ssl_build_symbol_table(void) {
       cl_com_ssl_func__d2i_PKCS8PrivateKey_bio             = d2i_PKCS8PrivateKey_bio;
       cl_com_ssl_func__EVP_PKCS82PKEY                      = EVP_PKCS82PKEY;
       cl_com_ssl_func__ASN1_item_d2i                       = ASN1_item_d2i;
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__OPENSSL_init_ssl                    = OPENSSL_init_ssl;
+      cl_com_ssl_func__SSL_CTX_get_options_fn              = SSL_CTX_get_options;
+      cl_com_ssl_func__SSL_CTX_set_options_fn              = SSL_CTX_set_options;
+      cl_com_ssl_func__SSL_get_options_fn                  = SSL_get_options;
+      cl_com_ssl_func__SSL_set_options_fn                  = SSL_set_options;
+#endif
 
 #ifdef ENABLE_CRL
       cl_com_ssl_func__PEM_ASN1_read                       = PEM_ASN1_read;
@@ -1919,6 +2140,7 @@ static int cl_com_ssl_build_symbol_table(void) {
       cl_com_ssl_func__X509_STORE_CTX_new = X509_STORE_CTX_new;
       cl_com_ssl_func__X509_STORE_CTX_init = X509_STORE_CTX_init;
       cl_com_ssl_func__X509_STORE_CTX_cleanup = X509_STORE_CTX_cleanup;
+      cl_com_ssl_func__X509_STORE_CTX_free = X509_STORE_CTX_free;
       cl_com_ssl_func__X509_verify_cert = X509_verify_cert;
       cl_com_ssl_func__X509_STORE_CTX_get_error = X509_STORE_CTX_get_error;
       cl_com_ssl_func__ERR_print_errors_fp = ERR_print_errors_fp;
@@ -1937,7 +2159,11 @@ static int cl_com_ssl_build_symbol_table(void) {
       cl_com_ssl_func__X509_STORE_get_by_subject = X509_STORE_get_by_subject;
       cl_com_ssl_func__EVP_PKEY_free = EVP_PKEY_free;      
       cl_com_ssl_func__X509_STORE_CTX_set_error = X509_STORE_CTX_set_error;
+#ifdef CL_SSL_OPENSSL_1_1_API
+      cl_com_ssl_func__X509_OBJECT_free_contents = cl_com_ssl_compat_X509_OBJECT_free_contents;
+#else
       cl_com_ssl_func__X509_OBJECT_free_contents = X509_OBJECT_free_contents;
+#endif
       cl_com_ssl_func__X509_get_serialNumber = X509_get_serialNumber;
       cl_com_ssl_func__X509_cmp_current_time = X509_cmp_current_time;
       cl_com_ssl_func__ASN1_INTEGER_cmp = ASN1_INTEGER_cmp;      
@@ -2282,6 +2508,15 @@ static int cl_com_ssl_setup_context(cl_com_connection_t* connection, bool is_ser
          case CL_SSL_v23:
             CL_LOG(CL_LOG_INFO,"creating ctx with SSLv23_method()");
             private->ssl_ctx = cl_com_ssl_func__SSL_CTX_new(cl_com_ssl_func__SSLv23_method());
+#ifdef CL_SSL_OPENSSL_1_1_API
+            /* TLS_method() negotiates up to TLS 1.3. commlib is written for a
+             * single handshake followed by application data; TLS 1.3 sends
+             * session tickets after the handshake, so stay with TLS 1.2 like
+             * the protocol behaviour the code was written for. */
+            if (private->ssl_ctx != NULL) {
+               cl_com_ssl_func__SSL_CTX_ctrl(private->ssl_ctx, SSL_CTRL_SET_MAX_PROTO_VERSION, TLS1_2_VERSION, NULL);
+            }
+#endif
             break;
       }
       if (private->ssl_ctx == NULL) {

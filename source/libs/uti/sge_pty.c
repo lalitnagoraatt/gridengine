@@ -132,7 +132,9 @@ int ptym_open(char *pts_name)
 {
    char *ptr;
    int  fdm;
-#if defined(AIX43) || defined(AIX51)
+#if (defined(AIX43) || defined(AIX51)) && defined(_AIX)
+   /* AIX: pty master clone device is /dev/ptc. On Linux (including the
+    * AIX code path built on Linux) it is the UNIX98 /dev/ptmx */
    char default_pts_name[] = "/dev/ptc";
 #else
    char default_pts_name[] = "/dev/ptmx";

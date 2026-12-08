@@ -38,7 +38,7 @@
 #****** util/resources/ibm-loadsensor ***************************************
 #
 #  NAME
-#     ibm-loadsensor -- loadsensor for IBM aix43, aix51
+#     ibm-loadsensor -- loadsensor for IBM aix43, aix51 and Linux
 #
 #  SYNOPSIS
 #     ibm-loadsensor
@@ -73,6 +73,15 @@
 #     Anybody from IBM volunteering to share the C-Code to retrieve load
 #     and memory values to the Grid Engine project?
 #
+#     AIX -> Linux transformation: on Linux (uname -s = Linux) the AIX
+#     interfaces are replaced, the AIX branch is unchanged:
+#        uptime "load average:"      -> /proc/loadavg
+#        svmon -G (4 KB frames)      -> /proc/meminfo (kB)
+#        /usr/lpp/bos/aix_release.level -> not needed
+#        su - root -c svmon          -> not needed, /proc is world readable
+#        "cmd | read a b" (ksh only) -> awk (works with bash/dash /bin/sh)
+#        bc                          -> awk (bc is not installed by default)
+#
 #***************************************************************************
 #
 
@@ -82,9 +91,12 @@ unset LANG
 ARCH=`$SGE_ROOT/util/arch`
 HOST=`$SGE_ROOT/utilbin/$ARCH/gethostname -name`
 
+OS=`uname -s`
 SVMON="su - root -c /usr/bin/svmon -G"
 BLOCKSIZE=4096
-BLOCKDIV=`echo "1024 * 1024 / $BLOCKSIZE" | bc`
+if [ "$OS" != Linux ]; then
+   BLOCKDIV=`echo "1024 * 1024 / $BLOCKSIZE" | bc`
+fi
 
 VERSION=""
 
@@ -117,7 +129,12 @@ while [ $end = false ]; do
    # ----------------------------------------
    # get load values
    #
-   load=`uptime|sed 's/.*load average://'`
+   if [ "$OS" = Linux ]; then
+      # Linux: "0.10 0.20 0.30 1/123 4567" -> "0.10,0.20,0.30"
+      load=`awk '{print $1","$2","$3}' /proc/loadavg`
+   else
+      load=`uptime|sed 's/.*load average://'`
+   fi
 
    # ----------------------------------------
    # send load value load_short
@@ -138,7 +155,29 @@ while [ $end = false ]; do
    # ----------------------------------------
    # get memory values
    #
-   if [ x$VERSION != x ]; then
+   if [ "$OS" = Linux ]; then
+      # Linux translation of the svmon block below: /proc/meminfo values
+      # are kB, converted to MB like the AIX branch (4 KB frames / BLOCKDIV)
+      awk -v host="$HOST" '
+         /^MemTotal:/     { mt = $2 }
+         /^MemAvailable:/ { ma = $2 }
+         /^MemFree:/      { mf = $2 }
+         /^SwapTotal:/    { st = $2 }
+         /^SwapFree:/     { sf = $2 }
+         END {
+            if (ma == "") ma = mf
+            mu = mt - ma; su = st - sf
+            printf "%s:mem_total:%.6fM\n",     host, mt/1024
+            printf "%s:mem_used:%.6fM\n",      host, mu/1024
+            printf "%s:mem_free:%.6fM\n",      host, ma/1024
+            printf "%s:swap_total:%.6fM\n",    host, st/1024
+            printf "%s:swap_used:%.6fM\n",     host, su/1024
+            printf "%s:swap_free:%.6fM\n",     host, sf/1024
+            printf "%s:virtual_total:%.6fM\n", host, (mt+st)/1024
+            printf "%s:virtual_used:%.6fM\n",  host, (mu+su)/1024
+            printf "%s:virtual_free:%.6fM\n",  host, (ma+sf)/1024
+         }' /proc/meminfo
+   elif [ x$VERSION != x ]; then
       if [ -f /tmp/svmon-$$.out ]; then
          rm -f /tmp/svmon-$$.out
          touch /tmp/svmon-$$.out

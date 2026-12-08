@@ -40,6 +40,12 @@
 #if ( defined(LINUXAMD64) || defined(LINUX86) ) && !defined(ULINUX86_24) && !defined(LINUXIA64_24) && !defined(ULINUXAMD64_24) && defined(PLPA)
 #  define PLPA_LINUX
 #endif
+/* AIX -> Rocky Linux: the AIX code path built on Linux ("aimk -aix-on-linux")
+ * gets Linux core binding through the PLPA -> hwloc compatibility layer.
+ * Real AIX (_AIX) is not affected. */
+#if defined(AIX) && !defined(_AIX) && defined(__linux__) && defined(PLPA)
+#  define PLPA_LINUX
+#endif
 
 #if defined(SOLARIS86) || defined(SOLARISAMD64) || defined(SOLARIS64)
 #   define BINDING_SOLARIS

@@ -131,6 +131,7 @@ ErrUsage()
 {
    echo "Usage: distinst [-opts] [other archs] [-- other progs]"
    echo "       -all           = all binaries + common"
+   echo "       -aix-on-linux  = install binaries built with 'aimk -aix-on-linux'"
    echo "       -allall        = all binaries + common + doc + arco + sgeinspect"
    echo "       -basedir <dir> = define base directory for distribution"
    echo "       -bin           = all binaries and libraries"
@@ -191,6 +192,11 @@ SetArchBin()
       ARCHBIN=`$GE_SOURCEDIR/scripts/compilearch -c $1`
       if [ "$ARCHBIN" = "" ]; then
          ARCHBIN=$BUILDARCH
+      fi
+      # AIX -> Rocky Linux transformation: binaries compiled from the AIX
+      # code paths ("aimk -aix-on-linux") are installed as the Linux arch
+      if [ $aix_on_linux = true ]; then
+         ARCHBIN=AIX51_ON_`uname -m | tr '[a-z]' '[A-Z]'`
       fi
    fi
 }
@@ -432,6 +438,7 @@ inst3rdparty=false
 instclassictargets=false
 instopenssl=true
 instbdb=true
+aix_on_linux=false
 instbdbdoc=false
 instarco=false
 instguiinst=true
@@ -553,6 +560,9 @@ while [ $# -ge 1 ]; do
       ;;
    -nobdb)
       instbdb=false
+      ;;
+   -aix-on-linux)
+      aix_on_linux=true
       ;;
    -noexit)
       exit_on_error=false
@@ -1563,6 +1573,9 @@ for i in $ARCH; do
                   libname=$OPENSSLBASE/$DSTARCH/lib/$libname
                elif [ -f $OPENSSLBASE/lib/$libname ]; then
                   libname=$OPENSSLBASE/lib/$libname
+               elif [ -f $OPENSSLBASE/lib64/$libname ]; then
+                  # 64-bit Linux distributions (e.g. Rocky Linux 9)
+                  libname=$OPENSSLBASE/lib64/$libname
                fi
 
                if [ -f $libname ]; then

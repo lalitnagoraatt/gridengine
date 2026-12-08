@@ -175,7 +175,9 @@ static long ptf_min_priority = -999;
 static int max_dynamic_event_clients = 1000;
 static bool keep_active = false;
 static bool enable_windomacc = false;
-#ifdef LINUX
+/* AIX -> Rocky Linux: core binding is on by default on Linux; the AIX code
+ * path built on Linux has it through the PLPA -> hwloc layer as well */
+#if defined(LINUX) || (defined(AIX) && !defined(_AIX) && defined(__linux__))
 static bool enable_binding = true;
 #else
 static bool enable_binding = false;
@@ -853,7 +855,7 @@ int merge_configuration(lList **answer_list, u_long32 progid, const char *cell_r
       ptf_min_priority = -999;
       keep_active = false;
       enable_windomacc = false;
-#ifdef LINUX
+#if defined(LINUX) || (defined(AIX) && !defined(_AIX) && defined(__linux__))
       enable_binding = true;
 #else
       enable_binding = false;

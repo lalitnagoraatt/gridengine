@@ -58,18 +58,29 @@ import javax.management.remote.JMXServiceURL;
 import javax.management.remote.rmi.RMIConnectorServer;
 import javax.rmi.ssl.SslRMIClientSocketFactory;
 import javax.security.auth.Subject;
-
-import sun.rmi.server.UnicastServerRef;
-import sun.rmi.server.UnicastServerRef2;
-import sun.management.Agent;
-import sun.management.AgentConfigurationError;
-import static sun.management.AgentConfigurationError.*;
-import sun.management.FileSystem;
-// import sun.rmi.registry.RegistryImpl;
-
-import com.sun.jmx.remote.internal.RMIExporter;
-import com.sun.jmx.remote.security.JMXPluggableAuthenticator;
 import java.rmi.registry.LocateRegistry;
+// Rocky Linux 9 / JDK 21 port: the JDK-internal classes this file used
+// (sun.rmi.server.UnicastServerRef[2], sun.management.Agent,
+// sun.management.AgentConfigurationError, sun.management.FileSystem,
+// com.sun.jmx.remote.internal.RMIExporter,
+// com.sun.jmx.remote.security.JMXPluggableAuthenticator) are encapsulated
+// in JDK 9+ modules and are replaced with public APIs below.
+import static com.sun.grid.jgdi.management.AgentConfigurationError.*;
+import java.io.FileNotFoundException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import javax.management.remote.JMXPrincipal;
+import javax.management.remote.rmi.RMIJRMPServerImpl;
+import javax.management.remote.rmi.RMIServerImpl;
+import javax.security.auth.callback.Callback;
+import javax.security.auth.callback.CallbackHandler;
+import javax.security.auth.callback.NameCallback;
+import javax.security.auth.callback.PasswordCallback;
+import javax.security.auth.callback.UnsupportedCallbackException;
+import javax.security.auth.login.LoginContext;
+import javax.security.auth.login.LoginException;
 
 /**
  * This class initializes and starts a customized RMIConnectorServer for JSR 163 
@@ -117,57 +128,21 @@ public final class ConnectorBootstrap {
     }
 
     /**
-     * <p>Prevents our RMI server objects from keeping the JVM alive.</p>
+     * The RMI server object of the connector server that is published in
+     * our registry as "jmxrmi".
      *
-     * <p>We use a private interface in Sun's JMX Remote API implementation
-     * that allows us to specify how to export RMI objects.  We do so using
-     * UnicastServerRef, a class in Sun's RMI implementation.  This is all
-     * non-portable, of course, so this is only valid because we are inside
-     * Sun's JRE.</p>
-     *
-     * <p>Objects are exported using {@link
-     * UnicastServerRef#exportObject(Remote, Object, boolean)}.  The
-     * boolean parameter is called <code>permanent</code> and means
-     * both that the object is not eligible for Distributed Garbage
-     * Collection, and that its continued existence will not prevent
-     * the JVM from exiting.  It is the latter semantics we want (we
-     * already have the former because of the way the JMX Remote API
-     * works).  Hence the somewhat misleading name of this class.</p>
+     * <p>Rocky Linux 9 / JDK 21 port: the original code captured this object
+     * through the JDK-internal RMIExporter hook and exported it with
+     * sun.rmi.server.UnicastServerRef. It is now created explicitly with the
+     * public RMIJRMPServerImpl class and passed to RMIConnectorServer, which
+     * is the approach the original comment in exportMBeanServer() names as
+     * the alternative. The JVM runs inside sge_qmaster, so the RMI objects
+     * keeping it alive does not matter; resetRegistry() unexports them.</p>
      */
-    private static class PermanentExporter implements RMIExporter {
-
-        public Remote exportObject(Remote obj, int port,
-                RMIClientSocketFactory csf, RMIServerSocketFactory ssf)
-                throws RemoteException {
-
-            synchronized (this) {
-                if (firstExported == null) {
-                    firstExported = obj;
-                }
-            }
-
-            final UnicastServerRef ref;
-            if (csf == null && ssf == null) {
-                ref = new UnicastServerRef(port);
-            } else {
-                ref = new UnicastServerRef2(port, csf, ssf);
-            }
-            return ref.exportObject(obj, null, true);
-        }
-
-        // Nothing special to be done for this case
-        public boolean unexportObject(Remote obj, boolean force)
-                throws NoSuchObjectException {
-            boolean ret = UnicastRemoteObject.unexportObject(obj, force);
-            firstExported = null;
-            return ret;
-        }
-        Remote firstExported;
-    }
-    static PermanentExporter exporter = new PermanentExporter();
+    private static RMIServerImpl rmiServer;
 
     /**
-     * This JMXAuthenticator wraps the JMXPluggableAuthenticator and verifies
+     * This JMXAuthenticator wraps authenticateCredentials() and verifies
      * that at least one of the principal names contained in the authenticated
      * Subject is present in the access file.
      */
@@ -182,9 +157,7 @@ public final class ConnectorBootstrap {
         }
 
         public Subject authenticate(Object credentials) {
-            final JMXAuthenticator authenticator = new JMXPluggableAuthenticator(
-                    environment);
-            final Subject subject = authenticator.authenticate(credentials);
+            final Subject subject = authenticateCredentials(environment, credentials);
             checkAccessFileEntries(subject);
             return subject;
         }
@@ -214,6 +187,101 @@ public final class ConnectorBootstrap {
         private final String accessFile;
     }
 
+    /**
+     * Authenticates JMX credentials (a String[] {user, password}).
+     *
+     * <p>Rocky Linux 9 / JDK 21 port: replaces the JDK-internal
+     * com.sun.jmx.remote.security.JMXPluggableAuthenticator with the same
+     * logic on public APIs: a JAAS LoginContext for
+     * "jmx.remote.x.login.config", otherwise a comparison with the
+     * user=password entries of "jmx.remote.x.password.file".</p>
+     */
+    static Subject authenticateCredentials(Map<String, Object> env, Object credentials) {
+        if (!(credentials instanceof String[])) {
+            throw new SecurityException("Credentials required");
+        }
+        final String[] aCredentials = (String[]) credentials;
+        if (aCredentials.length != 2 || aCredentials[0] == null) {
+            throw new SecurityException("Credentials should be String[] {username, password}");
+        }
+        final String username = aCredentials[0];
+        final char[] password = aCredentials[1] == null ? new char[0] : aCredentials[1].toCharArray();
+
+        final String loginConfig = (String) env.get("jmx.remote.x.login.config");
+        if (loginConfig != null) {
+            CallbackHandler handler = new CallbackHandler() {
+                public void handle(Callback[] callbacks) throws UnsupportedCallbackException {
+                    for (Callback cb : callbacks) {
+                        if (cb instanceof NameCallback) {
+                            ((NameCallback) cb).setName(username);
+                        } else if (cb instanceof PasswordCallback) {
+                            ((PasswordCallback) cb).setPassword(password);
+                        } else {
+                            throw new UnsupportedCallbackException(cb);
+                        }
+                    }
+                }
+            };
+            try {
+                LoginContext lc = new LoginContext(loginConfig, handler);
+                lc.login();
+                return lc.getSubject();
+            } catch (LoginException ex) {
+                SecurityException se = new SecurityException("Authentication failed! " + ex.getMessage());
+                se.initCause(ex);
+                throw se;
+            }
+        }
+
+        final String passwordFile = (String) env.get("jmx.remote.x.password.file");
+        if (passwordFile != null) {
+            final Properties users;
+            try {
+                users = propertiesFromFile(passwordFile);
+            } catch (IOException ex) {
+                SecurityException se = new SecurityException("Authentication failed! Can not read " + passwordFile);
+                se.initCause(ex);
+                throw se;
+            }
+            final String expected = users.getProperty(username);
+            if (expected != null && expected.equals(new String(password))) {
+                Subject subject = new Subject();
+                subject.getPrincipals().add(new JMXPrincipal(username));
+                subject.setReadOnly();
+                return subject;
+            }
+        }
+        throw new SecurityException("Authentication failed! Invalid username or password");
+    }
+
+    /**
+     * Loads the management properties: the file named by the
+     * com.sun.grid.jgdi.management.config.file system property, overlaid by
+     * the com.sun.grid.jgdi.management.* system properties.
+     *
+     * <p>Rocky Linux 9 / JDK 21 port: replaces the JDK-internal
+     * sun.management.Agent.loadManagementProperties().</p>
+     */
+    private static Properties loadManagementProperties() {
+        final Properties props = new Properties();
+        final String configFile = System.getProperty(PropertyNames.CONFIG_FILE_NAME);
+        if (configFile != null) {
+            try {
+                props.putAll(propertiesFromFile(configFile));
+            } catch (FileNotFoundException ex) {
+                throw new AgentConfigurationError(AGENT_EXCEPTION, ex, "config file not found: " + configFile);
+            } catch (IOException ex) {
+                throw new AgentConfigurationError(AGENT_EXCEPTION, ex, ex.getMessage());
+            }
+        }
+        for (String name : System.getProperties().stringPropertyNames()) {
+            if (name.startsWith("com.sun.grid.jgdi.management.")) {
+                props.setProperty(name, System.getProperty(name));
+            }
+        }
+        return props.getProperty(PropertyNames.PORT) == null ? null : props;
+    }
+
     private static Properties propertiesFromFile(String fname)
             throws IOException {
         Properties p = new Properties();
@@ -236,7 +304,7 @@ public final class ConnectorBootstrap {
     public static synchronized JMXConnectorServer initialize() {
 
         // Load a new management properties
-        final Properties props = Agent.loadManagementProperties();
+        final Properties props = loadManagementProperties();
         if (props == null) {
             return null;
         }
@@ -378,9 +446,9 @@ public final class ConnectorBootstrap {
         if (log.isLoggable(Level.FINE)) {
             log.log(Level.FINE,
                     "initialize",
-                    Agent.getText("jmxremote.ConnectorBootstrap.initialize") + "\n\t" + PropertyNames.PORT + "=" + serverPort + "\n\t" + PropertyNames.USE_SSL + "=" + useSsl + "\n\t" + PropertyNames.USE_REGISTRY_SSL + "=" + useRegistrySsl + "\n\t" + PropertyNames.SSL_ENABLED_CIPHER_SUITES + "=" + enabledCipherSuites + "\n\t" + PropertyNames.SSL_ENABLED_PROTOCOLS + "=" + enabledProtocols + "\n\t" + PropertyNames.SSL_NEED_CLIENT_AUTH + "=" + sslNeedClientAuth + "\n\t" + PropertyNames.USE_AUTHENTICATION + "=" + useAuthentication + (useAuthentication ? (loginConfigName == null ? ("\n\t" + PropertyNames.PASSWORD_FILE_NAME + "=" + passwordFileName)
+                    "Starting JMX Connector Server:" + "\n\t" + PropertyNames.PORT + "=" + serverPort + "\n\t" + PropertyNames.USE_SSL + "=" + useSsl + "\n\t" + PropertyNames.USE_REGISTRY_SSL + "=" + useRegistrySsl + "\n\t" + PropertyNames.SSL_ENABLED_CIPHER_SUITES + "=" + enabledCipherSuites + "\n\t" + PropertyNames.SSL_ENABLED_PROTOCOLS + "=" + enabledProtocols + "\n\t" + PropertyNames.SSL_NEED_CLIENT_AUTH + "=" + sslNeedClientAuth + "\n\t" + PropertyNames.USE_AUTHENTICATION + "=" + useAuthentication + (useAuthentication ? (loginConfigName == null ? ("\n\t" + PropertyNames.PASSWORD_FILE_NAME + "=" + passwordFileName)
                     : ("\n\t" + PropertyNames.LOGIN_CONFIG_NAME + "=" + loginConfigName))
-                    : "\n\t" + Agent.getText("jmxremote.ConnectorBootstrap.initialize.noAuthentication")) + (useAuthentication ? ("\n\t" + PropertyNames.ACCESS_FILE_NAME + "=" + accessFileName)
+                    : "\n\t" + "No Authentication") + (useAuthentication ? ("\n\t" + PropertyNames.ACCESS_FILE_NAME + "=" + accessFileName)
                     : "") + "");
         }
 
@@ -394,10 +462,9 @@ public final class ConnectorBootstrap {
 
             final JMXServiceURL url = cs.getAddress();
             if (log.isLoggable(Level.FINE)) {
-                log.log(Level.FINE, "initialize", Agent.getText(
-                        "jmxremote.ConnectorBootstrap.initialize.ready",
+                log.log(Level.FINE, "initialize", "JMX Connector ready at: " +
                         new JMXServiceURL(url.getProtocol(), url.getHost(),
-                        url.getPort(), "/jndi/rmi://" + url.getHost() + ":" + serverPort + "/" + "jmxrmi").toString()));
+                        url.getPort(), "/jndi/rmi://" + url.getHost() + ":" + serverPort + "/" + "jmxrmi").toString());
             }
         } catch (Exception e) {
             throw new AgentConfigurationError(AGENT_EXCEPTION, e, e.toString());
@@ -414,10 +481,7 @@ public final class ConnectorBootstrap {
         // to choose the object number - see java.rmi.server.ObjID
         System.setProperty("java.rmi.server.randomIDs", "true");
 
-        // This RMI server should not keep the VM alive
         Map<String, Object> env = new HashMap<String, Object>();
-        env.put(RMIExporter.EXPORTER_ATTRIBUTE,
-                exporter);
 
         // The local connector server need only be available via the
         // loopback connection. 
@@ -461,13 +525,23 @@ public final class ConnectorBootstrap {
                     PASSWORD_FILE_NOT_READABLE, passwordFileName);
         }
 
-        FileSystem fs = FileSystem.open();
+        // Rocky Linux 9 / JDK 21 port: sun.management.FileSystem ->
+        // java.nio.file POSIX permissions (owner-only access required)
         try {
-            if (fs.supportsFileSecurity(file)) {
-                if (!fs.isAccessUserOnly(file)) {
-                    final String msg = Agent.getText(
-                            "jmxremote.ConnectorBootstrap.initialize.password.readonly",
-                            passwordFileName);
+            final Path path = file.toPath();
+            final PosixFileAttributeView view =
+                    Files.getFileAttributeView(path, PosixFileAttributeView.class);
+            if (view != null) {
+                boolean userOnly = true;
+                for (PosixFilePermission perm : view.readAttributes().permissions()) {
+                    if (perm != PosixFilePermission.OWNER_READ
+                            && perm != PosixFilePermission.OWNER_WRITE
+                            && perm != PosixFilePermission.OWNER_EXECUTE) {
+                        userOnly = false;
+                    }
+                }
+                if (!userOnly) {
+                    final String msg = "Password file read access must be restricted: " + passwordFileName;
                     log.log(Level.FINE, "initialize", msg);
                     throw new AgentConfigurationError(
                             PASSWORD_FILE_ACCESS_NOT_RESTRICTED,
@@ -522,9 +596,6 @@ public final class ConnectorBootstrap {
         JMXServiceURL url = new JMXServiceURL("rmi", null, 0);
 
         Map<String, Object> env = new HashMap<String, Object>();
-
-        env.put(RMIExporter.EXPORTER_ATTRIBUTE, exporter);
-
         if (useAuthentication) {
             if (loginConfigName != null) {
                 env.put("jmx.remote.x.login.config", loginConfigName);
@@ -561,7 +632,11 @@ public final class ConnectorBootstrap {
 
         JMXConnectorServer connServer = null;
         try {
-            connServer = JMXConnectorServerFactory.newJMXConnectorServer(url, env, mbs);
+            // explicit RMI server object, so it can be published in our
+            // own registry below (replaces exporter.firstExported)
+            rmiServer = new RMIJRMPServerImpl(0,
+                    useSsl ? csf : null, useSsl ? ssf : null, env);
+            connServer = new RMIConnectorServer(url, env, rmiServer, mbs);
             connServer.start();
         } catch (IOException e) {
             if (connServer == null) {
@@ -577,7 +652,7 @@ public final class ConnectorBootstrap {
             if (registry == null) {
                 try {
                     registry = LocateRegistry.createRegistry(serverPort, csf, ssf);
-                    registry.bind("jmxrmi", exporter.firstExported);
+                    registry.bind("jmxrmi", rmiServer.toStub());
                 } catch (RemoteException ex) {
                    throw new AgentConfigurationError(
                            CONNECTOR_SERVER_IO_ERROR, ex, ex.getMessage());
@@ -586,13 +661,13 @@ public final class ConnectorBootstrap {
                            CONNECTOR_SERVER_IO_ERROR, ex, ex.getMessage());
                 }
             } else {
-                registry.rebind("jmxrmi", exporter.firstExported);
+                registry.rebind("jmxrmi", rmiServer.toStub());
             }
         } else {
             if (registry == null) {
                 try {
                     registry = LocateRegistry.createRegistry(serverPort);
-                    registry.bind("jmxrmi", exporter.firstExported);
+                    registry.bind("jmxrmi", rmiServer.toStub());
                 } catch (RemoteException ex) {
                    throw new AgentConfigurationError(
                            CONNECTOR_SERVER_IO_ERROR, ex, ex.getMessage());
@@ -601,11 +676,13 @@ public final class ConnectorBootstrap {
                            CONNECTOR_SERVER_IO_ERROR, ex, ex.getMessage());
                 }
             } else {
-                registry.rebind("jmxrmi", exporter.firstExported);
+                registry.rebind("jmxrmi", rmiServer.toStub());
             }
         }
 
-        /* Our exporter remembers the first object it was asked to
+        /* (Original note, kept for reference - the port now uses the
+        explicit RMIServerImpl variant described here.)
+        Our exporter remembers the first object it was asked to
         export, which will be an RMIServerImpl appropriate for
         publication in our special registry.  We could
         alternatively have constructed the RMIServerImpl explicitly
@@ -618,7 +695,16 @@ public final class ConnectorBootstrap {
 
     public static void resetRegistry() {
         try {
-            exporter.unexportObject(exporter.firstExported, true);
+            if (rmiServer != null) {
+                try {
+                    rmiServer.close();
+                } catch (RemoteException ex) {
+                    throw ex;
+                } catch (IOException ex) {
+                    throw new AgentConfigurationError(CONNECTOR_SERVER_IO_ERROR, ex, ex.getMessage());
+                }
+                rmiServer = null;
+            }
             ConnectorBootstrap.registry.unbind("jmxrmi");
         } catch (RemoteException ex) {
             throw new AgentConfigurationError(

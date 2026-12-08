@@ -931,8 +931,54 @@ int sge_loadmem(sge_mem_info_t *mem_info)
 }
 #endif /* NETBSD */
 
-#if defined(HAS_AIX5_PERFLIB)
+#if defined(HAS_AIX5_PERFLIB) && !defined(_AIX)
+/*
+ * AIX -> Linux translation of the perfstat_memory_total() collector below.
+ * AIX reports real memory and paging space in 4 KB pages; Linux reports
+ * the same values in kB in /proc/meminfo:
+ *   real_total -> MemTotal      real_free -> MemAvailable (MemFree if absent)
+ *   pgsp_total -> SwapTotal     pgsp_free -> SwapFree
+ * MemAvailable is used instead of MemFree because Linux keeps reclaimable
+ * memory in the page cache, so MemFree alone understates what a new job
+ * can get. (The native LINUX code path uses MemFree+Buffers+Cached.)
+ * sge_mem_info_t values are megabytes on every platform.
+ */
+#include <stdio.h>
+#include <string.h>
+int sge_loadmem(sge_mem_info_t *mem_info)
+{
+   FILE *fp;
+   char line[256];
+   double kb, mem_total = 0, mem_free = -1, mem_free_raw = 0;
+   double swap_total = 0, swap_free = 0;
 
+   if ((fp = fopen("/proc/meminfo", "r")) == NULL) {
+      return -1;
+   }
+   while (fgets(line, sizeof(line), fp) != NULL) {
+      if (sscanf(line, "MemTotal: %lf", &kb) == 1) {
+         mem_total = kb;
+      } else if (sscanf(line, "MemAvailable: %lf", &kb) == 1) {
+         mem_free = kb;
+      } else if (sscanf(line, "MemFree: %lf", &kb) == 1) {
+         mem_free_raw = kb;
+      } else if (sscanf(line, "SwapTotal: %lf", &kb) == 1) {
+         swap_total = kb;
+      } else if (sscanf(line, "SwapFree: %lf", &kb) == 1) {
+         swap_free = kb;
+      }
+   }
+   fclose(fp);
+   if (mem_free < 0) {
+      mem_free = mem_free_raw;
+   }
+   mem_info->mem_total  = mem_total / 1024;
+   mem_info->mem_free   = mem_free / 1024;
+   mem_info->swap_total = swap_total / 1024;
+   mem_info->swap_free  = swap_free / 1024;
+   return 0;
+}
+#elif defined(HAS_AIX5_PERFLIB)
 #include <libperfstat.h>
 
 int sge_loadmem(sge_mem_info_t *mem_info)

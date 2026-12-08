@@ -37,7 +37,8 @@ Boston, MA 02111-1307, USA.  */
 #endif 
 
 #ifdef LINUX
-#include <rpc/types.h> /* MAXHOSTNAMELEN */
+/* Rocky Linux 9 port: glibc >= 2.32 removed <rpc/types.h> */
+#include <sys/param.h> /* MAXHOSTNAMELEN */
 #endif
 
 #if defined(AIX43) || defined(sgi)

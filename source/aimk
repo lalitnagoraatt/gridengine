@@ -59,6 +59,7 @@ set ERR_WARN_NONE = ""
 set ERR_WARN_ALL = ""
 set UNMODIFIED_ARGUMENTS = ( $argv )
 set FORCE_32BIT = 0
+set AIX_ON_LINUX = 0
 
 if ( -f dist/util/arch ) then
    set buildarch = `dist/util/arch`
@@ -128,6 +129,20 @@ while ($i <= $#argv)
          exit 1
       endif
       breaksw
+   case "-aix-on-linux":
+      # AIX -> Rocky Linux transformation mode: compile the AIX (AIX51) code
+      # paths of Grid Engine with gcc on a Linux host. The runtime
+      # architecture string stays the Linux one (e.g. lx-amd64) so that the
+      # binaries can be installed and run with the normal Linux tools.
+      if ( `uname -s` != "Linux" ) then
+         echo "-aix-on-linux is only supported on Linux build hosts"
+         exit 1
+      endif
+      set BUILDARCH    = AIX51
+      set COMPILE_ARCH = AIX51_ON_`uname -m | tr a-z A-Z`
+      set TARGET_BITS  = TARGET_64BIT
+      set AIX_ON_LINUX = 1
+      breaksw
    case "-help":
    case "--help":
       goto usage
@@ -159,6 +174,7 @@ usage:
    echo "OPTIONS are: "
    echo ""
    echo "-32                  -> create 32 bit binaries (where supported)"
+   echo "-aix-on-linux        -> compile the AIX code paths with gcc on a Linux host"
    echo "-64                  -> create 64 bit binaries (where supported)"
    echo "-D*                  -> include a macro definition in CFLAGS"
    echo "-add-copyright       -> insert a special copyright string in each binary"
@@ -366,6 +382,17 @@ set SEC               = 1
 set SECFLAGS          = "-DSECURE -I$OPENSSL_HOME/include"
 set SECLIB            = ""
 set SECLIBS_STATIC    = "$OPENSSL_HOME/lib/libssl.a $OPENSSL_HOME/lib/libcrypto.a"
+# Rocky Linux 9 / OpenSSL 3 port: the distribution ships no static OpenSSL
+# libraries (openssl-devel has only libssl.so/libcrypto.so). Link the
+# binaries that use the "static" OpenSSL variant (sge_shepherd, sgepasswd)
+# against the shared system libraries instead.
+if ( ! -f $OPENSSL_HOME/lib/libssl.a ) then
+   if ( -f $OPENSSL_HOME/lib64/libssl.so ) then
+      set SECLIBS_STATIC = "-L$OPENSSL_HOME/lib64 -lssl -lcrypto"
+   else if ( -f $OPENSSL_HOME/lib/libssl.so ) then
+      set SECLIBS_STATIC = "-L$OPENSSL_HOME/lib -lssl -lcrypto"
+   endif
+endif
 set KLFLAGS           = "-L$OPENSSL_HOME/lib"
 
 set CORELIB           = ""
@@ -477,6 +504,7 @@ while ($#argv >= 1 && $?found)
    # the following flags must be skipped
    case -32:
    case -64:
+   case -aix-on-linux:
    case -help:
    case --help:
       breaksw
@@ -1001,8 +1029,49 @@ case AIX51:
    set XLIBD    = ""
    set XLFLAGS  = "$XLIBD"
    set XLIBS    = "-lXm  -lXt -lXext -lX11 -lm -liconv -lc"
-
-   if ( $CC == "gcc" ) then
+   if ( $AIX_ON_LINUX == 1 ) then
+      # ------------------------------------------------------------------
+      # AIX -> Rocky Linux transformation of the AIX toolchain settings.
+      # The AIX code paths (-DAIX -DAIX51) are compiled with GNU gcc/ld.
+      #   xlc_r / xlC_r               -> gcc / g++
+      #   -Wl,-brtl (runtime linking) -> default ELF dynamic linking
+      #   -Wl,-bbigtoc (TOC overflow) -> not applicable on x86_64 ELF
+      #   -bmaxdata:0x80000000        -> not needed, 64-bit address space
+      #   -Wl,-G / -bM:SRE / ldAix    -> gcc -shared -fPIC
+      #   -liconv -lc                 -> iconv is part of glibc
+      #   AIX libc crypt()            -> -lcrypt
+      #   AIX libc Sun RPC/XDR        -> libtirpc
+      # ------------------------------------------------------------------
+      set CC  = gcc
+      set CXX = g++
+      if ( $OPTIMIZATION == 1 ) then
+         set OFLAG = "-O3"
+      else
+         set OFLAG = ""
+      endif
+      if ($DEBUGGED == 1) then
+         set DEBUG_FLAG = "-g $INSURE_FLAG"
+      endif
+      set LFLAGS        = "-L. $LFLAGS"
+      set XCFLAGS       = "-Wno-strict-prototypes -Wno-error"
+      if ( -d /usr/include/freetype2 ) then
+         set XCFLAGS = "$XCFLAGS -I/usr/include/freetype2"
+      endif
+      set XLIBD         = "-L/usr/lib64"
+      set XLFLAGS       = "$XLIBD"
+      set XLIBS         = "-lXm -lXpm -lXt -lXext -lXmu -lX11 -lSM -lICE -lXp"
+      set SHARED_CFLAGS = "-fPIC"
+      set SHARED_LFLAGS = "$SHARED_LFLAGS -L. -shared"
+      set SHAREDLD      = $CC
+      set SONAME_LFLAG_DRMAA10 = "-Wl,-soname,libdrmaa.so.1.0"
+      set NOERR_CFLAG   = "-Wno-error"
+      set NOERR_PROTO   = "-Wno-strict-prototypes"
+      set AUTHLIBS      = "-lcrypt -lpam"
+      if ( -d /usr/include/tirpc ) then
+         set CFLAGS = "-I/usr/include/tirpc $CFLAGS"
+         set LIBS   = "$LIBS -ltirpc"
+      endif
+   else if ( $CC == "gcc" ) then
       if ( $OPTIMIZATION == 1 ) then
          set OFLAG = "-O3"
       else
@@ -1036,7 +1105,43 @@ case AIX51:
    if ($BUILDARCH == "AIX43") then
      set AUTHLIBS = ""
    endif
-
+   if ( $AIX_ON_LINUX == 1 ) then
+      # AIX -> Rocky Linux transformation of the AIX preprocessor settings:
+      #   -D_LARGE_FILES      -> -D_FILE_OFFSET_BITS=64 (glibc LFS switch)
+      #   _ALL_SOURCE (AIX default feature macro) -> -D_GNU_SOURCE
+      #   -DGETHOSTBYNAME_R3  -> -DGETHOSTBYNAME_R6 (glibc 6-arg variant)
+      #   -DGETHOSTBYADDR_R5  -> -DGETHOSTBYADDR_R8 (glibc 8-arg variant)
+      #   -DUSE_SGE_UNSETENV  -> dropped, glibc has unsetenv()
+      #   -fcommon            -> GCC >= 10 needs it for legacy tentative defs
+      # _AIX is NOT defined (only AIX compilers define it). The C code uses
+      # it to select the original AIX implementation or the Linux one.
+      # HAS_AIX5_PERFLIB selects the in-process AIX perfstat load/memory
+      # collectors (translated to /proc); without it AIX relies on the
+      # external ibm-loadsensor script.
+      set CFLAGS   = "$OFLAG -Wall -Wstrict-prototypes -fcommon -DAIX -D$BUILDARCH -DHAS_AIX5_PERFLIB -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DUSE_STDARG -DGETHOSTBYADDR_R8 -DGETHOSTBYNAME_R6 -DHAS_IN_PORT_T $DEBUG_FLAG $CFLAGS"
+      set DEPEND_FLAGS = "$CFLAGS $XMTINCD"
+      set XCFLAGS  = "$XCFLAGS -DNeedFunctionPrototypes -DNeedVarargsPrototypes $XMTDEF $XINCD"
+      set LFLAGS   = "$DEBUG_FLAG $LFLAGS"
+      if ( $SHAREDLIBS == 1 || $SPOOLING_METHOD == dynamic ) then
+         set LFLAGS = "$LFLAGS -rdynamic"
+      endif
+      # AIX has no PLPA/core binding support. On Linux the AIX code path
+      # gets core binding and topology through the PLPA -> hwloc layer
+      # (libs/uti/hwloc_compat/plpa.h, -DPLPA, -lhwloc); see
+      # libs/uti/sge_binding_hlp.h for the PLPA_LINUX gate.
+      if ( $PLPA == 1 && -f /usr/include/hwloc.h ) then
+         set CFLAGS       = "$CFLAGS -DPLPA"
+         set CORE_INCLUDE = "$CORE_INCLUDE -I../libs/uti/hwloc_compat"
+         set LIBS         = "$LIBS -lhwloc"
+      endif
+      # AIX LIBPATH / -blibpath -> ELF RUNPATH relative to the binary
+      set RUNPATH       = -Wl,-rpath,'\$$ORIGIN'/../../lib/$buildarch
+      set LFLAGS        = "$LFLAGS $RUNPATH"
+      set SHARED_LFLAGS = "$SHARED_LFLAGS $RUNPATH"
+      set JAVA_ARCH   = "linux"
+      set JAVA_LFLAGS = ""
+      breaksw
+   endif
    set CFLAGS   = "$OFLAG -DAIX -D$BUILDARCH -D_LARGE_FILES -DUSE_STDARG -DUSE_SGE_UNSETENV -DGETHOSTBYADDR_R5 -DGETHOSTBYNAME_R3 $DEBUG_FLAG $CFLAGS"
    set DEPEND_FLAGS = "$CFLAGS $XMTINCD"
    set XCFLAGS  = "$XCFLAGS -DNeedFunctionPrototypes -DNeedVarargsPrototypes $XMTDEF $XINCD"
@@ -1483,7 +1588,15 @@ case LINUXSPARC64:
       set CFLAGS = "$CFLAGS -Wno-strict-aliasing"
    endif
 
-   set CFLAGS = "$OFLAG -Wall -Werror -Wstrict-prototypes -DUSE_POLL -DLINUX -D$BUILDARCH -D$COMPILE_ARCH -D_GNU_SOURCE -DGETHOSTBYNAME_R6 -DGETHOSTBYADDR_R8 $DEBUG_FLAG $CFLAGS"
+   # Rocky Linux 9 / RHEL 9 port: GCC >= 10 defaults to -fno-common (legacy
+   # tentative definitions need -fcommon), GCC 11 emits many new warnings for
+   # this code base (-Werror dropped), glibc >= 2.32 no longer ships Sun RPC
+   # (use libtirpc).
+   set CFLAGS = "$OFLAG -Wall -Wstrict-prototypes -fcommon -DUSE_POLL -DLINUX -D$BUILDARCH -D$COMPILE_ARCH -D_GNU_SOURCE -DGETHOSTBYNAME_R6 -DGETHOSTBYADDR_R8 $DEBUG_FLAG $CFLAGS"
+   if ( -d /usr/include/tirpc ) then
+      set CFLAGS = "$CFLAGS -I/usr/include/tirpc"
+      set LIBS = "$LIBS -ltirpc"
+   endif
 
    if ("$ADOC" == 1) then
       set CFLAGS = "$CFLAGS -Wno-error"
@@ -1537,8 +1650,15 @@ case LINUXSPARC64:
       if ( ( $BUILDARCH == LINUXAMD64 || \
          $BUILDARCH == LINUX86 ) && \
          $COMPILE_ARCH != "ULINUX86_24" && $COMPILE_ARCH != "ULINUXAMD64_24" ) then
-         set CORE_INCLUDE = "$CORE_INCLUDE -I$PLPA_HOME/include"
-         set LIBS = "$PLPA_HOME/lib/libplpa.a $LIBS"
+         if ( ! -f $PLPA_HOME/lib/libplpa.a && -f /usr/include/hwloc.h ) then
+            # Rocky Linux 9 port: PLPA is discontinued and not packaged;
+            # use the PLPA -> hwloc compatibility header and libhwloc
+            set CORE_INCLUDE = "$CORE_INCLUDE -I../libs/uti/hwloc_compat"
+            set LIBS = "$LIBS -lhwloc"
+         else
+            set CORE_INCLUDE = "$CORE_INCLUDE -I$PLPA_HOME/include"
+            set LIBS = "$PLPA_HOME/lib/libplpa.a $LIBS"
+         endif
       endif 
    endif
 
@@ -1552,6 +1672,10 @@ case LINUXSPARC64:
       set XINCD    = "$XMTINCD $XINCD"
       set XCFLAGS  = "-DNeedFunctionPrototypes -Wno-error $XMTDEF $XINCD"
       set XLIBS    = "-Xlinker -Bstatic -Xlinker -Bdynamic -lXpm -lXt -lXext -lX11 -lSM -lICE -lXp -lXm"
+   endif
+   # Rocky Linux 9 port: Motif 2.3 headers include Xft, which needs freetype2
+   if ( -d /usr/include/freetype2 ) then
+      set XCFLAGS = "$XCFLAGS -I/usr/include/freetype2"
    endif
    set JAVA_ARCH = "linux"
 
@@ -2144,6 +2268,11 @@ if ( $JNI == 1 ) then
      set JAVA_LFLAGS="-L$JAVA_HOME/jre/lib32/mips"
    else if ( $buildarch == tru64 ) then
      set JAVA_LFLAGS="-L$JAVA_HOME/jre/lib/alpha/classic"
+   endif
+   # Rocky Linux 9 / JDK 21 port: JDK 9+ has no jre/ subdirectory and no
+   # per-CPU directory; libjvm.so is in $JAVA_HOME/lib/server
+   if ( -f $JAVA_HOME/lib/server/libjvm.so ) then
+     set JAVA_LFLAGS="-L$JAVA_HOME/lib/server"
    endif  
 
 else
@@ -2694,6 +2823,29 @@ if ( "$JAVA" > 0 ) then
    if ( "$CC" == "gcc" ) then
       setenv ANT_AIMK_OPTS "-gcc"
    endif
+   # The Java builds call aimk again for their C parts (JNI libraries).
+   # Pass the options that select the build variant on to those calls,
+   # otherwise e.g. "-aix-on-linux -no-dump" would be lost.
+   foreach aimk_arg ( $UNMODIFIED_ARGUMENTS )
+      switch ("$aimk_arg")
+         case "-aix-on-linux":
+         case "-no-dump":
+         case "-no-plpa":
+         case "-no-hwloc":
+         case "-no-secure":
+         case "-no-intl":
+         case "-no-jemalloc":
+         case "-spool-*":
+            setenv ANT_AIMK_OPTS "$ANT_AIMK_OPTS $aimk_arg"
+            breaksw
+      endsw
+   end
+   # AIX -> Rocky Linux: tell the Java builds where the C objects are
+   if ( $AIX_ON_LINUX == 1 ) then
+      setenv AIMK_SRC_ARCH $COMPILE_ARCH
+   else
+      setenv AIMK_SRC_ARCH ""
+   endif
    if ( $USE_INSURE == 1 ) then
       setenv ANT_AIMK_OPTS "$ANT_AMK_OPTS -insure"
    endif
@@ -2837,6 +2989,21 @@ endif
 
 if ( "$QMAKE" == 1) then
    echo _________3_r_d_p_a_r_t_y__Q_M_A_K_E_______
+   if ( $AIX_ON_LINUX == 1 && ! -d $SOURCE/3rdparty/qmake/$COMPILE_ARCH ) then
+      # AIX -> Rocky Linux: qmake is a GNU tool whose committed per-platform
+      # configuration describes the host C library, not Grid Engine's AIX
+      # code. Seed the build dir from the committed Linux configuration
+      # (3rdparty/qmake/AIX51 stays for real AIX builds).
+      set LX_CONF_DIR = `scripts/compilearch -c $buildarch`
+      if ( "$LX_CONF_DIR" == "" ) set LX_CONF_DIR = `scripts/compilearch -b $buildarch`
+      mkdir -p $SOURCE/3rdparty/qmake/$COMPILE_ARCH
+      mkdir -p $SOURCE/3rdparty/qmake/$COMPILE_ARCH/glob
+      foreach f (Makefile config.h config.status stamp-h glob/Makefile)
+         if ( -f $SOURCE/3rdparty/qmake/$LX_CONF_DIR/$f ) then
+            cp -p $SOURCE/3rdparty/qmake/$LX_CONF_DIR/$f $SOURCE/3rdparty/qmake/$COMPILE_ARCH/$f
+         endif
+      end
+   endif
 
    if ( ! -d $SOURCE/3rdparty/qmake/$COMPILE_ARCH || \
 	! -r $SOURCE/3rdparty/qmake/$COMPILE_ARCH/Makefile ) then
@@ -2923,8 +3090,26 @@ if ( "$QTCSH" == 1) then
       set SGE_LIBS = "$SGE_LIBS -lfnmatch"
    else if ( "$COMPILE_ARCH" == "WIN32_X86" ) then
       set SGE_LIBS = "$SGE_LIBS $WINGRIDLIB"
+   else if ( `uname -s` == Linux && -d /usr/include/tirpc ) then
+      # Rocky Linux 9 port: XDR moved from glibc to libtirpc
+      set SGE_LIBS = "$SGE_LIBS -ltirpc"
    endif
 
+   if ( $AIX_ON_LINUX == 1 && ! -d $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH ) then
+      # AIX -> Rocky Linux: qtcsh is a GNU tool whose committed per-platform
+      # configuration describes the host C library, not Grid Engine's AIX
+      # code. Seed the build dir from the committed Linux configuration
+      # (3rdparty/qtcsh/AIX51 stays for real AIX builds).
+      set LX_CONF_DIR = `scripts/compilearch -c $buildarch`
+      if ( "$LX_CONF_DIR" == "" ) set LX_CONF_DIR = `scripts/compilearch -b $buildarch`
+      mkdir -p $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH
+      mkdir -p $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH/glob
+      foreach f (Makefile config.h config.status stamp-h glob/Makefile)
+         if ( -f $SOURCE/3rdparty/qtcsh/$LX_CONF_DIR/$f ) then
+            cp -p $SOURCE/3rdparty/qtcsh/$LX_CONF_DIR/$f $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH/$f
+         endif
+      end
+   endif
    if ( ! -d $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH || \
 	! -r $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH/Makefile ) then
       mkdir -p $SOURCE/3rdparty/qtcsh/$COMPILE_ARCH

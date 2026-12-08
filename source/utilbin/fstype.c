@@ -47,6 +47,12 @@
 #  include <sys/statvfs.h>
 #endif
 
+#if defined(AIX) && !defined(_AIX)
+   /* AIX -> Linux: statvfs() has no f_basetype; use the mount table */
+#  include <stdlib.h>
+#  include <limits.h>
+#  include <mntent.h>
+#endif
 #if defined(SOLARIS)
 #include <kstat.h>
 #include <nfs/nfs.h>
@@ -58,6 +64,41 @@
 #endif
 
 #define BUF_SIZE 8 * 1024
+#if defined(AIX) && !defined(_AIX)
+/*
+ * AIX -> Linux translation of statvfs.f_basetype.
+ * AIX statvfs() returns the file system type name (jfs2, nfs, nfs4, ...)
+ * in f_basetype. Linux statvfs() has no such field, so the type is taken
+ * from the mount table entry with the longest mount point that is a
+ * prefix of the resolved path (the mount the path lives on).
+ */
+static int aix_linux_fs_basetype(const char *path, char *type, size_t len)
+{
+   char real[PATH_MAX];
+   size_t best = 0;
+   struct mntent *ent;
+   FILE *mtab;
+
+   if (realpath(path, real) == NULL) {
+      return -1;
+   }
+   if ((mtab = setmntent("/proc/self/mounts", "r")) == NULL) {
+      return -1;
+   }
+   type[0] = '\0';
+   while ((ent = getmntent(mtab)) != NULL) {
+      size_t mlen = strlen(ent->mnt_dir);
+      if (strncmp(real, ent->mnt_dir, mlen) == 0 &&
+          (real[mlen] == '/' || real[mlen] == '\0' || mlen == 1) &&
+          mlen >= best) {
+         best = mlen;
+         snprintf(type, len, "%s", ent->mnt_type);
+      }
+   }
+   endmntent(mtab);
+   return type[0] != '\0' ? 0 : -1;
+}
+#endif
 
 int main(int argc, char *argv[]) {
 
@@ -182,6 +223,15 @@ int main(int argc, char *argv[]) {
    }
 #elif defined(INTERIX)
    printf("%s\n", buf.f_fstypename);
+#elif defined(AIX) && !defined(_AIX)
+   {
+      char fs_type[64];
+      if (aix_linux_fs_basetype(argv[1], fs_type, sizeof(fs_type)) != 0) {
+         printf("unknown fs\n");
+         return 1;
+      }
+      printf("%s\n", fs_type);
+   }
 #else
    printf("%s\n", buf.f_basetype);
 #endif

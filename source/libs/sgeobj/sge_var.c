@@ -110,8 +110,12 @@
 ******************************************************************************/
 const char *var_get_sharedlib_path_name(void)
 {
-#if defined(AIX)
+#if defined(AIX) && defined(_AIX)
    return "LIBPATH";
+#elif defined(AIX)
+   /* AIX -> Linux: the AIX loader reads LIBPATH, the Linux loader
+    * (ld.so) reads LD_LIBRARY_PATH */
+   return "LD_LIBRARY_PATH";
 #elif defined(HP11)
    return "SHLIB_PATH";
 #elif defined(ALPHA) || defined(IRIX) || defined(LINUX) || defined(SOLARIS) || defined(DARWIN) || defined(FREEBSD) || defined(NETBSD) || defined(INTERIX) || defined(HP1164)

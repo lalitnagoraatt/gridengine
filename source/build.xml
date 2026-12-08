@@ -15,6 +15,11 @@
       <condition property="skip.gui.inst" value="${env.BUILD_NO_GUI_INSTALLER}">
             <isset property="env.BUILD_NO_GUI_INSTALLER"/>
       </condition>
+      <!-- the Hadoop integration (herd) is optional: build it only when the
+           Hadoop 0.20.203 jars are installed at hadoop.home -->
+      <condition property="skip.herd">
+            <not><available file="${hadoop.home}/hadoop-core-0.20.203.0.jar"/></not>
+      </condition>
       
       <macrodef name="myant">
          <attribute name="target" default=""/>
@@ -129,19 +134,19 @@
    </target>
 
    <!-- Hadoop integration -->
-   <target name="herd" depends="init">
+   <target name="herd" depends="init" unless="skip.herd">
       <myant dir="libs/herd"/>
    </target>
 
-   <target name="herd.clean" depends="init">
+   <target name="herd.clean" depends="init" unless="skip.herd">
      <myant dir="libs/herd" target="clean"/>
    </target>
 
-   <target name="herd.javadoc" depends="init">
+   <target name="herd.javadoc" depends="init" unless="skip.herd">
      <myant dir="libs/herd" target="javadoc"/>
    </target>
 
-   <target name="herd.test" depends="init">
+   <target name="herd.test" depends="init" unless="skip.herd">
       <myant dir="libs/herd" target="test"/>
    </target>
 

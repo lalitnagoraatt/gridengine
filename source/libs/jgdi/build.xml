@@ -165,37 +165,34 @@ ___INFO__MARK_END__-->
     
     <target depends="init, compile.javah" name="javah"
             description="Creates jgdi.h" if="isJavaBuildHost">    
-        <javah outputFile="${build.dir}/jgdi_factory.h">
-            <class name="com.sun.grid.jgdi.JGDIFactory"/>
-            <classpath>
-                <pathelement location="${classes.dir}"/>
-            </classpath>
-        </javah>    
-        <javah outputFile="${build.dir}/jgdi_base.h">
-            <class name="com.sun.grid.jgdi.jni.JGDIBaseImpl"/>
-            <classpath>
-                <pathelement location="${classes.dir}"/>
-            </classpath>
-        </javah>    
-        <javah outputFile="${build.dir}/jgdi.h">
-            <class name="com.sun.grid.jgdi.jni.JGDIImpl"/>
-            <classpath>
-                <pathelement location="${classes.dir}"/>
-            </classpath>
-        </javah>    
-        <javah outputFile="${build.dir}/jgdi_event_gen.h">
-            <class name="com.sun.grid.jgdi.jni.EventClientImpl"/>
-            <classpath>
-                <pathelement location="${classes.dir}"/>
-            </classpath>
-        </javah>    
-        <javah outputFile="${build.dir}/jgdi_event_map.h">
-            <class name="com.sun.grid.jgdi.event.EventTypeMapping"/>
-            <classpath>
-                <pathelement location="${classes.dir}"/>
-            </classpath>
-        </javah>    
-        
+        <!-- Rocky Linux 9 / JDK 21 port: the javah tool was removed in
+             JDK 10. javac -h (nativeheaderdir) writes one header per class,
+             named after the class; they are copied to the header names the
+             C code includes. -->
+        <!-- separate class output dir: Ant skips classes that are already
+             up to date in classes.dir, and then javac writes no headers -->
+        <delete dir="${build.dir}/jni_headers"/>
+        <delete dir="${build.dir}/jni_header_classes"/>
+        <mkdir dir="${build.dir}/jni_headers"/>
+        <mkdir dir="${build.dir}/jni_header_classes"/>
+        <javac debug="${javac.debug}"
+               destdir="${build.dir}/jni_header_classes"
+               nativeheaderdir="${build.dir}/jni_headers"
+               includes="com/sun/grid/jgdi/JGDIFactory.java, com/sun/grid/jgdi/jni/JGDIBaseImpl.java, com/sun/grid/jgdi/jni/JGDIImpl.java, com/sun/grid/jgdi/jni/EventClientImpl.java, com/sun/grid/jgdi/event/EventTypeMapping.java"
+               target="${jgdi.javac.target}"
+               source="${jgdi.javac.source}"
+               includeantruntime="false">
+            <src refid="jgdi.srcpath"/>
+            <classpath refid="compile.classpath"/>
+        </javac>
+        <!-- javac only writes a header when the class has native methods;
+             start from an empty header so every expected file exists -->
+        <copy file="${build.dir}/jni_headers/com_sun_grid_jgdi_JGDIFactory.h"            tofile="${build.dir}/jgdi_factory.h"   overwrite="true"/>
+        <copy file="${build.dir}/jni_headers/com_sun_grid_jgdi_jni_JGDIBaseImpl.h"       tofile="${build.dir}/jgdi_base.h"      overwrite="true"/>
+        <copy file="${build.dir}/jni_headers/com_sun_grid_jgdi_jni_JGDIImpl.h"           tofile="${build.dir}/jgdi.h"           overwrite="true"/>
+        <copy file="${build.dir}/jni_headers/com_sun_grid_jgdi_jni_EventClientImpl.h"    tofile="${build.dir}/jgdi_event_gen.h" overwrite="true"/>
+        <copy file="${build.dir}/jni_headers/com_sun_grid_jgdi_event_EventTypeMapping.h" tofile="${build.dir}/jgdi_event_map.h" overwrite="true" failonerror="false"/>
+        <touch file="${build.dir}/jgdi_event_map.h"/>
     </target>
     
     <target name="compile.javah" depends="init, gensrc" if="isJavaBuildHost">
@@ -894,6 +891,14 @@ ___INFO__MARK_END__-->
             <arg line="-b ${sge.arch}"/>
         </exec>
         
+        <!-- AIX -> Rocky Linux: "aimk -aix-on-linux" builds the C code in
+             AIX51_ON_<machine>; aimk passes that directory in AIMK_SRC_ARCH -->
+        <condition property="sge.src.arch" value="${env.AIMK_SRC_ARCH}">
+            <and>
+                <isset property="env.AIMK_SRC_ARCH"/>
+                <not><equals arg1="${env.AIMK_SRC_ARCH}" arg2=""/></not>
+            </and>
+        </condition>
         <condition property="sge.src.arch" value="${sge.build.arch}" else="${sge.compile.arch}">
             <equals arg1="${sge.compile.arch}" arg2=""/>
         </condition>
@@ -922,7 +927,11 @@ ___INFO__MARK_END__-->
             <equals arg1="${sge.src.targetbits}" arg2="TARGET_32BIT"/>
         </condition>
         
+        <!-- Rocky Linux 9 / JDK 21 port: -d64 was removed in JDK 10 (64-bit
+             only JVMs) and makes the JVM refuse to start -->
         <condition property="datamodel" value="-d64" else="">
+          <and>
+            <not><javaversion atleast="10"/></not>
             <or>
                 <equals arg1="${sge.arch}" arg2="sol-sparc64"/>
                 <equals arg1="${sge.arch}" arg2="solaris64"/>
@@ -932,6 +941,7 @@ ___INFO__MARK_END__-->
                 <equals arg1="${sge.arch}" arg2="hp11-64"/>
                 <equals arg1="${sge.src.targetbits}" arg2="TARGET_64BIT"/>
             </or>   
+          </and>
         </condition>
         
         <fail message="Unsuported ARCH ${sge.arch}" unless="sge.src.arch"/>

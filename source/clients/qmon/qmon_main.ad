@@ -207,7 +207,7 @@ Qmon*MainControl.MainRowCol.background:     $bg
 Qmon*MainTitleLabel.leftOffset:            125
 Qmon*MainTitleLabel.topOffset:             25
 Qmon*MainTitleLabel.labelString:           M A I N    C O N T R O L
-Qmon*MainTitleLabel.fontList: -adobe-new century schoolbook-bold-r-*-*-*-180-*-*-*-*-*-*
+Qmon*MainTitleLabel.fontList: -adobe-new century schoolbook-bold-r-*-*-*-180-*-*-*-*-iso8859-1
 Qmon*MainTitlePixmap.labelType:            PIXMAP
 Qmon*MainTitlePixmap.labelPixmap:          qconf.xpm
 

@@ -95,58 +95,61 @@ Qmon*ar_form*visibleColumns:    7
 !! export the predefined fonts. xset +fp <server>:<portnumber>/ makes
 !! them visible to your Xserver.
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!! Rocky Linux 9 port: the font names request charset iso8859-1. With
+!! "-*-*" modern X servers pick the iso10646-1 (2-byte) variant of the
+!! adobe fonts first and Motif then draws two characters as one empty box.
 Qmon*FontList: $interface
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !! default fonts
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 _FontLists_.small.*.interface: \
--adobe-helvetica-medium-r-*-*-12-*-*-*-p-*-*-*=R,\
--adobe-helvetica-bold-r-*-*-12-*-*-*-p-*-*-*=B,\
--adobe-helvetica-medium-r-*-*-18-*-*-*-p-*-*-*=BIG,\
--adobe-helvetica-medium-r-*-*-10-*-*-*-p-*-*-*=SMALL,\
--adobe-helvetica-medium-r-*-*-20-*-*-*-p-*-*-*=HUGE,\
--adobe-courier-medium-r-*-*-12-*-*-*-m-*-*-*=LIST,\
--adobe-courier-bold-r-*-*-12-*-*-*-m-*-*-*=LISTBOLD,\
--adobe-courier-medium-r-*-*-10-*-*-*-m-*-*-*=LISTSMALL,\
--adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+-adobe-helvetica-medium-r-*-*-12-*-*-*-p-*-iso8859-1=R,\
+-adobe-helvetica-bold-r-*-*-12-*-*-*-p-*-iso8859-1=B,\
+-adobe-helvetica-medium-r-*-*-18-*-*-*-p-*-iso8859-1=BIG,\
+-adobe-helvetica-medium-r-*-*-10-*-*-*-p-*-iso8859-1=SMALL,\
+-adobe-helvetica-medium-r-*-*-20-*-*-*-p-*-iso8859-1=HUGE,\
+-adobe-courier-medium-r-*-*-12-*-*-*-m-*-iso8859-1=LIST,\
+-adobe-courier-bold-r-*-*-12-*-*-*-m-*-iso8859-1=LISTBOLD,\
+-adobe-courier-medium-r-*-*-10-*-*-*-m-*-iso8859-1=LISTSMALL,\
+-adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
-_FontLists_.small.*.dialog_font:  -adobe-courier-medium-r-*-*-12-*-*-*-m-*-*-*
-_FontLists_.small.*.matrix_font:  -adobe-helvetica-medium-r-*-*-12-*-*-*-p-*-*-*
-_FontLists_.small.*.browser_font: -adobe-courier-medium-r-*-*-10-*-*-*-m-*-*-*
-_FontLists_.small.*.fixed_font:  -adobe-courier-medium-r-*-*-12-*-*-*-m-*-*-*
+_FontLists_.small.*.dialog_font:  -adobe-courier-medium-r-*-*-12-*-*-*-m-*-iso8859-1
+_FontLists_.small.*.matrix_font:  -adobe-helvetica-medium-r-*-*-12-*-*-*-p-*-iso8859-1
+_FontLists_.small.*.browser_font: -adobe-courier-medium-r-*-*-10-*-*-*-m-*-iso8859-1
+_FontLists_.small.*.fixed_font:  -adobe-courier-medium-r-*-*-12-*-*-*-m-*-iso8859-1
 
 _FontLists_.big.*.interface: \
--adobe-helvetica-medium-r-*-*-18-*-*-*-p-*-*-*=R,\
--adobe-helvetica-bold-r-*-*-18-*-*-*-p-*-*-*=B,\
--adobe-helvetica-medium-r-*-*-24-*-*-*-p-*-*-*=BIG,\
--adobe-helvetica-medium-r-*-*-14-*-*-*-p-*-*-*=SMALL,\
--adobe-helvetica-medium-r-*-*-34-*-*-*-p-*-*-*=HUGE,\
--adobe-courier-medium-r-*-*-18-*-*-*-m-*-*-*=LIST,\
--adobe-courier-bold-r-*-*-18-*-*-*-m-*-*-*=LISTBOLD,\
--adobe-courier-medium-r-*-*-14-*-*-*-m-*-*-*=LISTSMALL,\
--adobe-helvetica-medium-r-*-*-10-*-*-*-p-*-*-*=QUEUEICON
+-adobe-helvetica-medium-r-*-*-18-*-*-*-p-*-iso8859-1=R,\
+-adobe-helvetica-bold-r-*-*-18-*-*-*-p-*-iso8859-1=B,\
+-adobe-helvetica-medium-r-*-*-24-*-*-*-p-*-iso8859-1=BIG,\
+-adobe-helvetica-medium-r-*-*-14-*-*-*-p-*-iso8859-1=SMALL,\
+-adobe-helvetica-medium-r-*-*-34-*-*-*-p-*-iso8859-1=HUGE,\
+-adobe-courier-medium-r-*-*-18-*-*-*-m-*-iso8859-1=LIST,\
+-adobe-courier-bold-r-*-*-18-*-*-*-m-*-iso8859-1=LISTBOLD,\
+-adobe-courier-medium-r-*-*-14-*-*-*-m-*-iso8859-1=LISTSMALL,\
+-adobe-helvetica-medium-r-*-*-10-*-*-*-p-*-iso8859-1=QUEUEICON
 
-_FontLists_.big.*.dialog_font:  -adobe-courier-medium-r-*-*-17-*-*-*-m-*-*-*
-_FontLists_.big.*.matrix_font:  -adobe-helvetica-medium-r-*-*-17-*-*-*-p-*-*-*
-_FontLists_.big.*.browser_font: -adobe-courier-medium-r-*-*-14-*-*-*-m-*-*-*
-_FontLists_.big.*.fixed_font:  -adobe-courier-medium-r-*-*-17-*-*-*-m-*-*-*
+_FontLists_.big.*.dialog_font:  -adobe-courier-medium-r-*-*-17-*-*-*-m-*-iso8859-1
+_FontLists_.big.*.matrix_font:  -adobe-helvetica-medium-r-*-*-17-*-*-*-p-*-iso8859-1
+_FontLists_.big.*.browser_font: -adobe-courier-medium-r-*-*-14-*-*-*-m-*-iso8859-1
+_FontLists_.big.*.fixed_font:  -adobe-courier-medium-r-*-*-17-*-*-*-m-*-iso8859-1
 
 _FontLists_.*.interface: \
--adobe-helvetica-medium-r-*--14-*-*-*-p-*-*-*=R,\
--adobe-helvetica-bold-r-*--14-*-*-*-p-*-*-*=B,\
--adobe-helvetica-medium-r-*--20-*-*-*-p-*-*-*=BIG,\
--adobe-helvetica-medium-r-*--12-*-*-*-p-*-*-*=SMALL,\
--adobe-helvetica-medium-r-*--24-*-*-*-p-*-*-*=HUGE,\
--adobe-courier-medium-r-*--14-*-*-*-m-*-*-*=LIST,\
--adobe-courier-bold-r-*--14-*-*-*-m-*-*-*=LISTBOLD,\
--adobe-courier-medium-r-*--12-*-*-*-m-*-*-*=LISTSMALL,\
--adobe-helvetica-medium-r-*--10-*-*-*-p-*-*-*=QUEUEICON
+-adobe-helvetica-medium-r-*--14-*-*-*-p-*-iso8859-1=R,\
+-adobe-helvetica-bold-r-*--14-*-*-*-p-*-iso8859-1=B,\
+-adobe-helvetica-medium-r-*--20-*-*-*-p-*-iso8859-1=BIG,\
+-adobe-helvetica-medium-r-*--12-*-*-*-p-*-iso8859-1=SMALL,\
+-adobe-helvetica-medium-r-*--24-*-*-*-p-*-iso8859-1=HUGE,\
+-adobe-courier-medium-r-*--14-*-*-*-m-*-iso8859-1=LIST,\
+-adobe-courier-bold-r-*--14-*-*-*-m-*-iso8859-1=LISTBOLD,\
+-adobe-courier-medium-r-*--12-*-*-*-m-*-iso8859-1=LISTSMALL,\
+-adobe-helvetica-medium-r-*--10-*-*-*-p-*-iso8859-1=QUEUEICON
 
-_FontLists_.*.dialog_font:  -adobe-courier-medium-r-*--14-*-*-*-m-*-*-*
-_FontLists_.*.matrix_font:  -adobe-helvetica-medium-r-*--14-*-*-*-p-*-*-*
-_FontLists_.*.browser_font: -adobe-courier-medium-r-*--12-*-*-*-m-*-*-*
-_FontLists_.*.fixed_font:  -adobe-courier-medium-r-*--14-*-*-*-m-*-*-*
+_FontLists_.*.dialog_font:  -adobe-courier-medium-r-*--14-*-*-*-m-*-iso8859-1
+_FontLists_.*.matrix_font:  -adobe-helvetica-medium-r-*--14-*-*-*-p-*-iso8859-1
+_FontLists_.*.browser_font: -adobe-courier-medium-r-*--12-*-*-*-m-*-iso8859-1
+_FontLists_.*.fixed_font:  -adobe-courier-medium-r-*--14-*-*-*-m-*-iso8859-1
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !! japanese fonts
@@ -230,7 +233,7 @@ _FontLists_*.zh.*.interface: \
     -*-medium-r-*-14-*:LIST,\
     -*-bold-r-*-16-*:LISTBOLD,\
     -*-medium-r-*-16-*:LISTSMALL,\
-    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
 _FontLists_*.zh.*.dialog_font: \
     -*-medium-r-*-16-*:R,\
@@ -243,7 +246,7 @@ _FontLists_*.zh.*.dialog_font: \
     -*-medium-r-*-14-*:LIST,\
     -*-bold-r-*-16-*:LISTBOLD,\
     -*-medium-r-*-16-*:LISTSMALL,\
-    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
 _FontLists_*.zh.*.matrix_font: \
     -*-medium-r-*-16-*:R,\
@@ -256,7 +259,7 @@ _FontLists_*.zh.*.matrix_font: \
     -*-medium-r-*-14-*:LIST,\
     -*-bold-r-*-16-*:LISTBOLD,\
     -*-medium-r-*-16-*:LISTSMALL,\
-    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
 _FontLists_*.zh.*.browser_font: \
     -*-medium-r-*-16-*:R,\
@@ -269,7 +272,7 @@ _FontLists_*.zh.*.browser_font: \
     -*-medium-r-*-14-*:LIST,\
     -*-bold-r-*-16-*:LISTBOLD,\
     -*-medium-r-*-16-*:LISTSMALL,\
-    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
 _FontLists_*.zh.*.fixed_font:\
     -*-medium-r-*-16-*:R,\
@@ -282,7 +285,7 @@ _FontLists_*.zh.*.fixed_font:\
     -*-medium-r-*-14-*:LIST,\
     -*-bold-r-*-16-*:LISTBOLD,\
     -*-medium-r-*-16-*:LISTSMALL,\
-    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-*-*=QUEUEICON
+    -adobe-helvetica-medium-r-*-*-9-*-*-*-p-*-iso8859-1=QUEUEICON
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !! end of font specs

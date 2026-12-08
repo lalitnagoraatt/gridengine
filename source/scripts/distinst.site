@@ -41,6 +41,12 @@ BERKELEYDBBASE=/tools/PKG/db-4.4.20
 # Relevant for Linux only:
 # http://gridengine.sunsource.net/issues/show_bug.cgi?id=2552
 CORE_HOME=/tools/PKG/libcore
+# Rocky Linux 9 / OpenSSL 3 port: use the distribution OpenSSL 3
+# (openssl, openssl-libs) when the legacy /tools/PKG tree is absent
+if [ ! -d $OPENSSLBASE -a -f /usr/lib64/libssl.so.3 ]; then
+   OPENSSLBASE=/usr
+   OPENSSLSOVERSION=3
+fi
 
 # Location of a license file
 LICENSE_FILE=""

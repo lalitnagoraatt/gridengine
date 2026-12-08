@@ -52,7 +52,21 @@
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/rand.h>
-
+/*
+ * Rocky Linux 9 / OpenSSL 3 port:
+ *  - EVP_CIPHER_CTX is opaque since OpenSSL 1.1.0: allocate it with
+ *    EVP_CIPHER_CTX_new() instead of using a stack variable
+ *  - ERR_load_crypto_strings() is a macro since 1.1.0 (strings are loaded
+ *    automatically): replaced by a no-op
+ *  - RC4, used for the sgepasswd file format, is only in the "legacy"
+ *    provider in OpenSSL 3: load it (and "default") before EVP_rc4() is used
+ */
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+#  define SGE_PASSWD_OPENSSL_1_1_API
+#  if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#     include <openssl/provider.h>
+#  endif
+#endif
 #if defined(DEFINE_SGE_PASSWD_MAIN)
 #  include "uti/sge_rmon.h"
 #endif
@@ -98,6 +112,26 @@ static char* (*shared_ssl_func__PEM_ASN1_read)(char *(*d2i)(),const char *name,F
 EVP_PKEY* (*shared_ssl_func__d2i_AutoPrivateKey)(EVP_PKEY **a, unsigned char **pp, long length);
 static X509* (*shared_ssl_func__d2i_X509)(X509 **a, unsigned char **in, long len);
 static int (*shared_ssl_func__RAND_load_file)(const char *filename, long max_bytes);
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+static EVP_CIPHER_CTX* (*shared_ssl_func__EVP_CIPHER_CTX_new)(void);
+static int (*shared_ssl_func__EVP_CIPHER_CTX_reset)(EVP_CIPHER_CTX *ctx);
+static void sge_passwd_compat_ERR_load_crypto_strings(void) {
+}
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+static OSSL_PROVIDER* (*shared_ssl_func__OSSL_PROVIDER_load)(OSSL_LIB_CTX *libctx, const char *name);
+#endif
+
+/* reusable cipher context (sgepasswd and its callers are single threaded) */
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+#  define SGE_PASSWD_DECLARE_CIPHER_CTX(ctx) \
+   static EVP_CIPHER_CTX *ctx = NULL; \
+   if (ctx == NULL) { ctx = shared_ssl_func__EVP_CIPHER_CTX_new(); } \
+   else { shared_ssl_func__EVP_CIPHER_CTX_reset(ctx); }
+#else
+#  define SGE_PASSWD_DECLARE_CIPHER_CTX(ctx) \
+   EVP_CIPHER_CTX ctx##_buf; EVP_CIPHER_CTX *ctx = &ctx##_buf;
+#endif
 
 #define shared_ssl_func__EVP_OpenUpdate(a,b,c,d,e) shared_ssl_func__EVP_DecryptUpdate(a,b,c,d,e)
 #define shared_ssl_func__EVP_SealUpdate(a,b,c,d,e) shared_ssl_func__EVP_EncryptUpdate(a,b,c,d,e)
@@ -153,7 +187,9 @@ sge_init_shared_ssl_lib(void)
 
             "EVP_OpenFinal",
             "EVP_read_pw_string",
+#ifndef SGE_PASSWD_OPENSSL_1_1_API
             "ERR_load_crypto_strings",
+#endif
             "X509_get_pubkey",
             "PEM_ASN1_read",
             "d2i_AutoPrivateKey",
@@ -161,6 +197,13 @@ sge_init_shared_ssl_lib(void)
             "RAND_load_file",
             "ERR_get_error",
             "ERR_error_string",
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+            "EVP_CIPHER_CTX_new",
+            "EVP_CIPHER_CTX_reset",
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+            "OSSL_PROVIDER_load",
+#endif
             NULL
          };
 
@@ -179,7 +222,9 @@ sge_init_shared_ssl_lib(void)
 
             &shared_ssl_func__EVP_OpenFinal,
             &shared_ssl_func__EVP_read_pw_string,
+#ifndef SGE_PASSWD_OPENSSL_1_1_API
             &shared_ssl_func__ERR_load_crypto_strings,
+#endif
             &shared_ssl_func__X509_get_pubkey,
             &shared_ssl_func__PEM_ASN1_read,
 
@@ -189,6 +234,13 @@ sge_init_shared_ssl_lib(void)
             &shared_ssl_func__RAND_load_file,
             &shared_ssl_func__ERR_get_error,
             &shared_ssl_func__ERR_error_string,
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+            &shared_ssl_func__EVP_CIPHER_CTX_new,
+            &shared_ssl_func__EVP_CIPHER_CTX_reset,
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+            &shared_ssl_func__OSSL_PROVIDER_load,
+#endif
 
             NULL
          };
@@ -207,6 +259,13 @@ sge_init_shared_ssl_lib(void)
             }
             i++;
          }
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+         shared_ssl_func__ERR_load_crypto_strings = sge_passwd_compat_ERR_load_crypto_strings;
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+         shared_ssl_func__OSSL_PROVIDER_load(NULL, "legacy");
+         shared_ssl_func__OSSL_PROVIDER_load(NULL, "default");
+#endif
         
          ret = 0;
       } else {
@@ -231,7 +290,13 @@ sge_init_shared_ssl_lib(void)
 
    shared_ssl_func__EVP_OpenFinal = EVP_OpenFinal;
    shared_ssl_func__EVP_read_pw_string = EVP_read_pw_string;
+#ifdef SGE_PASSWD_OPENSSL_1_1_API
+   shared_ssl_func__ERR_load_crypto_strings = sge_passwd_compat_ERR_load_crypto_strings;
+   shared_ssl_func__EVP_CIPHER_CTX_new = EVP_CIPHER_CTX_new;
+   shared_ssl_func__EVP_CIPHER_CTX_reset = EVP_CIPHER_CTX_reset;
+#else
    shared_ssl_func__ERR_load_crypto_strings = ERR_load_crypto_strings;
+#endif
    shared_ssl_func__X509_get_pubkey = X509_get_pubkey;
    shared_ssl_func__PEM_ASN1_read = (char* (*)(char *(*d2i)(),const char *name,FILE *fp,char **x, pem_password_cb *cb, void *u)) PEM_ASN1_read;
 
@@ -240,6 +305,11 @@ sge_init_shared_ssl_lib(void)
    shared_ssl_func__RAND_load_file = RAND_load_file;
    shared_ssl_func__ERR_get_error = ERR_get_error;
    shared_ssl_func__ERR_error_string = ERR_error_string;
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+   shared_ssl_func__OSSL_PROVIDER_load = OSSL_PROVIDER_load;
+   shared_ssl_func__OSSL_PROVIDER_load(NULL, "legacy");
+   shared_ssl_func__OSSL_PROVIDER_load(NULL, "default");
+#endif
    ret = 0;
 #endif
    DEXIT;
@@ -535,7 +605,6 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
                size_t *buffer_out_length)
 {
    unsigned int ebuflen;
-   EVP_CIPHER_CTX ectx;
    unsigned char iv[EVP_MAX_IV_LENGTH];
    unsigned char *ekey[1]; 
    int ekeylen=0, net_ekeylen=0;
@@ -546,6 +615,8 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
    char err_str[MAX_STRING_SIZE];
 
    DENTER(TOP_LAYER, "buffer_encrypt");
+   {
+   SGE_PASSWD_DECLARE_CIPHER_CTX(ectx)
    pubKey[0] = read_public_key(sge_get_file_pub_key());
    if(!pubKey[0]) {
       fprintf(stderr, MSG_PWD_LOAD_PUB_SS, "sgepasswd", sge_get_file_pub_key());
@@ -582,9 +653,9 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
 
    memset(iv, '\0', sizeof(iv));
 #if 0
-   ret = shared_ssl_func__EVP_SealInit(&ectx, EVP_des_ede3_cbc(), ekey, &ekeylen, iv, pubKey, 1); 
+   ret = shared_ssl_func__EVP_SealInit(ectx, EVP_des_ede3_cbc(), ekey, &ekeylen, iv, pubKey, 1); 
 #else
-   ret = shared_ssl_func__EVP_SealInit(&ectx, shared_ssl_func__EVP_rc4(), ekey, &ekeylen, iv, pubKey, 1); 
+   ret = shared_ssl_func__EVP_SealInit(ectx, shared_ssl_func__EVP_rc4(), ekey, &ekeylen, iv, pubKey, 1); 
 #endif
    if(ret == 0) {
       printf("---> EVP_SealInit\n");
@@ -607,7 +678,7 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
    buffer_append(buffer_out, buffer_out_size, buffer_out_length,
                  (char*)iv, sizeof(iv));
 
-   shared_ssl_func__EVP_SealUpdate(&ectx, (unsigned char*)ebuf, 
+   shared_ssl_func__EVP_SealUpdate(ectx, (unsigned char*)ebuf, 
                                    (int*)&ebuflen, 
                                    (const unsigned char *) buffer_in, 
                                    buffer_in_length);
@@ -615,7 +686,7 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
    buffer_append(buffer_out, buffer_out_size, buffer_out_length,
                  ebuf, ebuflen);
 
-   shared_ssl_func__EVP_SealFinal(&ectx, (unsigned char *)ebuf, (int*)&ebuflen);
+   shared_ssl_func__EVP_SealFinal(ectx, (unsigned char *)ebuf, (int*)&ebuflen);
 
    buffer_append(buffer_out, buffer_out_size, buffer_out_length,
                  ebuf, ebuflen);
@@ -623,6 +694,7 @@ buffer_encrypt(const char *buffer_in, size_t buffer_in_length,
    shared_ssl_func__EVP_PKEY_free(pubKey[0]);
    sge_free(&(ekey[0]));
    DEXIT;
+   } /* SGE_PASSWD_DECLARE_CIPHER_CTX block */
 }
 
 int
@@ -634,7 +706,6 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
    char buf[520];
    char ebuf[512];
    unsigned int buflen;
-   EVP_CIPHER_CTX ectx;
    unsigned char iv[EVP_MAX_IV_LENGTH];
    unsigned char *encryptKey; 
    unsigned int ekeylen; 
@@ -648,6 +719,8 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
    char err_msg[MAX_STRING_SIZE];
 
    DENTER(TOP_LAYER, "buffer_decrypt");
+   {
+   SGE_PASSWD_DECLARE_CIPHER_CTX(ectx)
    memset(iv, '\0', sizeof(iv));
    file_priv_key = sge_get_file_priv_key();
    privateKey = read_private_key(file_priv_key, ssl_err, MAX_STRING_SIZE);
@@ -717,9 +790,9 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
    curr_ptr += sizeof(iv);
    buffer_in_length -= sizeof(iv);
 #if 0
-   ret = shared_ssl_func__EVP_OpenInit(&ectx, EVP_des_ede3_cbc(), encryptKey, ekeylen, iv, privateKey); 	
+   ret = shared_ssl_func__EVP_OpenInit(ectx, EVP_des_ede3_cbc(), encryptKey, ekeylen, iv, privateKey); 	
 #else
-   ret = shared_ssl_func__EVP_OpenInit(&ectx, shared_ssl_func__EVP_rc4(), encryptKey, ekeylen, iv, privateKey); 	
+   ret = shared_ssl_func__EVP_OpenInit(ectx, shared_ssl_func__EVP_rc4(), encryptKey, ekeylen, iv, privateKey); 	
 #endif
    if(ret == 0) {
       printf("----> EVP_OpenInit\n");
@@ -739,7 +812,7 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
          readlen = sizeof(ebuf);
       }
 
-      ret = shared_ssl_func__EVP_OpenUpdate(&ectx, (unsigned char *)buf, 
+      ret = shared_ssl_func__EVP_OpenUpdate(ectx, (unsigned char *)buf, 
                (int*)&buflen, 
                (const unsigned char *)ebuf, readlen);
       if (ret == 0) {
@@ -757,7 +830,7 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
          buf, buflen);
    }
 
-   ret = shared_ssl_func__EVP_OpenFinal(&ectx, (unsigned char *)buf, (int*)&buflen);
+   ret = shared_ssl_func__EVP_OpenFinal(ectx, (unsigned char *)buf, (int*)&buflen);
    if (ret == 0) {
       error_code = shared_ssl_func__ERR_get_error();
       shared_ssl_func__ERR_error_string(error_code, err_msg);
@@ -785,6 +858,7 @@ buffer_decrypt(const char *buffer_in, size_t buffer_in_length,
    }
    DEXIT;
    return 0;
+   } /* SGE_PASSWD_DECLARE_CIPHER_CTX block */
 }
 const char*
 sge_get_file_dotpasswd(void)

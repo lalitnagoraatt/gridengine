@@ -56,7 +56,7 @@ x509_extensions      = usr_cert                 # The extentions to add to the c
 
 default_days         = 365                      # how long to certify for
 default_crl_days     = 30                       # how long before next CRL
-default_md           = md5                      # which md to use.
+default_md           = sha256                   # which md to use (md5 is rejected by OpenSSL 3)
 preserve             = no                       # keep passed DN ordering
 
 # A few difference way of specifying how similar the request should look
@@ -89,7 +89,7 @@ emailAddress            = optional
 
 ####################################################################
 [ req ]
-default_bits            = 1024
+default_bits            = 2048     # 1024-bit RSA keys are rejected by OpenSSL 3 (security level 2)
 default_keyfile         = privkey.pem
 distinguished_name      = req_distinguished_name
 #attributes              = req_attributes

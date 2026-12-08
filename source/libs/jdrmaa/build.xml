@@ -95,8 +95,8 @@ ___INFO__MARK_END__-->
       <javac debug="true"
              deprecation="true"
              destdir="${classes.dir}"
-             source="1.4"
-             target="1.4">
+             source="${default.sge.javac.source}"
+             target="${default.sge.javac.target}">
          <src path="${src.dir.src}"/>
          <include name="org/ggf/drmaa/*.java"/>
          <include name="com/sun/grid/drmaa/*.java"/>
@@ -111,8 +111,8 @@ ___INFO__MARK_END__-->
              deprecation="true"
              destdir="${classes.dir.test}"
              classpath="${classes.dir}:${libs.junit.classpath}"
-             source="1.4"
-             target="1.4">
+             source="${default.sge.javac.source}"
+             target="${default.sge.javac.target}">
          <src path="${src.dir.test}"/>
          <include name="org/ggf/drmaa/*.java"/>
          <include name="com/sun/grid/*.java"/>
@@ -313,6 +313,14 @@ ___INFO__MARK_END__-->
             <arg line="-b ${sge.arch}"/>
         </exec>
         
+        <!-- AIX -> Rocky Linux: "aimk -aix-on-linux" builds the C code in
+             AIX51_ON_<machine>; aimk passes that directory in AIMK_SRC_ARCH -->
+        <condition property="sge.src.arch" value="${env.AIMK_SRC_ARCH}">
+            <and>
+                <isset property="env.AIMK_SRC_ARCH"/>
+                <not><equals arg1="${env.AIMK_SRC_ARCH}" arg2=""/></not>
+            </and>
+        </condition>
         <condition property="sge.src.arch" value="${sge.build.arch}" else="${sge.compile.arch}">
             <equals arg1="${sge.compile.arch}" arg2=""/>
         </condition>
@@ -331,7 +339,11 @@ ___INFO__MARK_END__-->
             <equals arg1="${sge.src.targetbits}" arg2="TARGET_32BIT"/>
         </condition>
         
+        <!-- Rocky Linux 9 / JDK 21 port: -d64 was removed in JDK 10 (64-bit
+             only JVMs) and makes the JVM refuse to start -->
         <condition property="datamodel" value="-d64" else="">
+          <and>
+            <not><javaversion atleast="10"/></not>
             <or>
                 <equals arg1="${sge.arch}" arg2="sol-sparc64"/>
                 <equals arg1="${sge.arch}" arg2="solaris64"/>
@@ -341,6 +353,7 @@ ___INFO__MARK_END__-->
                 <equals arg1="${sge.arch}" arg2="hp11-64"/>
                 <equals arg1="${sge.src.targetbits}" arg2="TARGET_64BIT"/>
             </or>   
+          </and>
         </condition>
         
         <fail message="Unsuported ARCH ${sge.arch}" unless="sge.src.arch"/>

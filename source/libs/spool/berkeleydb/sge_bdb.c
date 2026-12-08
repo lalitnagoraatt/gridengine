@@ -204,7 +204,16 @@ bool spool_berkeleydb_create_environment(lList **answer_list,
       int flags = 0;
 
       if (server != NULL) {
+#ifdef DB_RPCCLIENT
          flags |= DB_RPCCLIENT;
+#else
+         /* Rocky Linux 9 port: Berkeley DB >= 4.8 removed RPC support */
+         answer_list_add_sprintf(answer_list, STATUS_EUNKNOWN,
+                                 ANSWER_QUALITY_ERROR,
+                                 MSG_BERKELEY_COULDNTESETRPCSERVER_IS,
+                                 EINVAL, "Berkeley DB RPC is not supported by this Berkeley DB version");
+         ret = false;
+#endif
       }
 
       PROF_START_MEASUREMENT(SGE_PROF_SPOOLINGIO);
@@ -270,7 +279,11 @@ bool spool_berkeleydb_create_environment(lList **answer_list,
       /* if we use a RPC server, set it in the DB_ENV */
       if (ret && server != NULL) {
          PROF_START_MEASUREMENT(SGE_PROF_SPOOLINGIO);
+#ifdef DB_RPCCLIENT
          dbret = env->set_rpc_server(env, NULL, server, 0, 0, 0);
+#else
+         dbret = EINVAL;
+#endif
          PROF_STOP_MEASUREMENT(SGE_PROF_SPOOLINGIO);
          if (dbret != 0) {
             answer_list_add_sprintf(answer_list, STATUS_EUNKNOWN, 
@@ -1581,7 +1594,11 @@ spool_berkeleydb_handle_bdb_error(lList **answer_list, bdb_info info,
                                   int bdb_errno)
 {
    /* we lost the connection to a RPC server */
-   if (bdb_errno == DB_NOSERVER || bdb_errno == DB_NOSERVER_ID) {
+   if (bdb_errno == DB_NOSERVER
+#ifdef DB_NOSERVER_ID
+       || bdb_errno == DB_NOSERVER_ID
+#endif
+      ) {
       const char *server = bdb_get_server(info);
       const char *path   = bdb_get_path(info);
 
@@ -1592,6 +1609,7 @@ spool_berkeleydb_handle_bdb_error(lList **answer_list, bdb_info info,
                               path != NULL ? path : "no database path defined");
 
       spool_berkeleydb_error_close(info);
+#ifdef DB_NOSERVER_HOME
    } else if (bdb_errno == DB_NOSERVER_HOME) {
       const char *server = bdb_get_server(info);
       const char *path   = bdb_get_path(info);
@@ -1603,6 +1621,7 @@ spool_berkeleydb_handle_bdb_error(lList **answer_list, bdb_info info,
                               path != NULL ? path : "no database path defined");
 
       spool_berkeleydb_error_close(info);
+#endif
    } else if (bdb_errno == DB_RUNRECOVERY) {
       answer_list_add_sprintf(answer_list, STATUS_EUNKNOWN, 
                               ANSWER_QUALITY_ERROR, 

@@ -119,11 +119,19 @@ int main(int argc,char *argv[])
 #endif
 
 #if defined(AIX)
-#  if defined(_ALL_SOURCE)
-#     undef _ALL_SOURCE
+#  if defined(_AIX)
+#     if defined(_ALL_SOURCE)
+#        undef _ALL_SOURCE
+#     endif
+#     include <procinfo.h>
+#     include <sys/types.h>
+#  else
+      /* AIX -> Linux: <procinfo.h>/getprocs() are replaced by /proc */
+#     include <sys/types.h>
+#     include <sys/stat.h>
+#     include <dirent.h>
+#     include <ctype.h>
 #  endif
-#include <procinfo.h>
-#include <sys/types.h>
 #endif
 
 #if defined(FREEBSD)
@@ -1487,10 +1495,132 @@ static int psRetrieveOSJobData(void) {
       last_time = time_stamp;
       pt_close();
    }
+#elif defined(AIX) && !defined(_AIX)
+   {
+      /*
+       * AIX -> Linux translation of the AIX getprocs() collector below.
+       *
+       * The AIX code reads the process table in chunks with getprocs() and
+       * attributes every process whose process group (pi_pgrp) equals the
+       * job's OS job id to that job. On Linux the same data is in
+       * /proc/<pid>/stat, so the algorithm is kept and only the data
+       * source changes:
+       *
+       *   AIX struct procsinfo           Linux /proc/<pid>/stat field
+       *   pi_pid                         (1)  pid
+       *   pi_pgrp                        (5)  pgrp
+       *   pi_ru.ru_utime / ru_stime      (14) utime / (15) stime, clock ticks
+       *   pi_start (epoch seconds)       (22) starttime, ticks since boot
+       *   pi_dvm+pi_tsize+pi_dsize       (23) vsize, bytes
+       *   pi_drss+pi_trss                (24) rss, pages
+       *   pi_uid                         owner of /proc/<pid>
+       */
+      DIR *proc_dir;
+      struct dirent *dent;
+      job_elem_t *job_elem;
+      double old_time = 0.0;
+      uint64 old_vmem = 0;
+      long ticks = sysconf(_SC_CLK_TCK);
+      long pagesize = sysconf(_SC_PAGESIZE);
+      double boot_time = 0.0;
+      FILE *fp;
+
+      /* boot time is needed to turn starttime (ticks since boot) into
+       * epoch seconds like AIX pi_start */
+      if ((fp = fopen("/proc/stat", "r")) != NULL) {
+         char line[256];
+         while (fgets(line, sizeof(line), fp) != NULL) {
+            if (strncmp(line, "btime ", 6) == 0) {
+               boot_time = atof(line + 6);
+               break;
+            }
+         }
+         fclose(fp);
+      }
+
+      if ((proc_dir = opendir("/proc")) != NULL) {
+         while ((dent = readdir(proc_dir)) != NULL) {
+            char path[300], buf[1024], *p;
+            struct stat st;
+            int fd, len;
+            int pid, pgrp;
+            unsigned long utime, stime, vsize;
+            unsigned long long starttime;
+            long rss;
+
+            if (!isdigit((unsigned char)dent->d_name[0])) {
+               continue;
+            }
+            snprintf(path, sizeof(path), "/proc/%s/stat", dent->d_name);
+            if ((fd = open(path, O_RDONLY)) < 0) {
+               continue;                    /* process already gone */
+            }
+            if (fstat(fd, &st) != 0 || (len = read(fd, buf, sizeof(buf) - 1)) <= 0) {
+               close(fd);
+               continue;
+            }
+            close(fd);
+            buf[len] = '\0';
+            /* field 2 (comm) may contain blanks: continue after last ')' */
+            if ((p = strrchr(buf, ')')) == NULL) {
+               continue;
+            }
+            pid = atoi(buf);
+            if (sscanf(p + 2,
+                       "%*c %*d %d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu "
+                       "%*d %*d %*d %*d %*d %*d %llu %lu %ld",
+                       &pgrp, &utime, &stime, &starttime, &vsize, &rss) != 6) {
+               continue;
+            }
+
+            for (curr=job_list.next; curr != &job_list; curr=curr->next) {
+               job_elem = LNK_DATA(curr, job_elem_t, link);
+               if (job_elem->job.jd_jid == pgrp) {
+                  lnk_link_t  *curr2;
+                  proc_elem_t *proc_elem;
+                  int newprocess = 1;
+                  for (curr2=job_elem->procs.next; curr2 != &job_elem->procs; curr2=curr2->next) {
+                     proc_elem = LNK_DATA(curr2, proc_elem_t, link);
+                     if (proc_elem->proc.pd_pid == pid) {
+                        newprocess = 0;
+                        break;
+                     }
+                  }
+                  if (newprocess) {
+                     proc_elem = (proc_elem_t *) malloc(sizeof(proc_elem_t));
+                     if (proc_elem == NULL) {
+                        closedir(proc_dir);
+                        DRETURN(0);
+                     }
+                     memset(proc_elem, 0, sizeof(proc_elem_t));
+                     proc_elem->proc.pd_length = sizeof(psProc_t);
+                     proc_elem->proc.pd_state  = 1; /* active */
+                     LNK_ADD(job_elem->procs.prev, &proc_elem->link);
+                     job_elem->job.jd_proccount++;
+                  } else {
+                     /* save previous usage data - needed to build delta usage */
+                     old_time = proc_elem->proc.pd_utime + proc_elem->proc.pd_stime;
+                     old_vmem  = proc_elem->vmem;
+                  }
+                  proc_elem->proc.pd_tstamp = time_stamp;
+                  proc_elem->proc.pd_pid    = pid;
+                  proc_elem->proc.pd_utime  = (double)utime / ticks;
+                  proc_elem->proc.pd_stime  = (double)stime / ticks;
+                  proc_elem->proc.pd_uid    = st.st_uid;
+                  proc_elem->vmem           = vsize;
+                  proc_elem->rss            = (uint64)rss * pagesize;
+                  proc_elem->proc.pd_pstart = boot_time + (double)starttime / ticks;
+                  proc_elem->mem = ((proc_elem->proc.pd_stime + proc_elem->proc.pd_utime) - old_time) *
+                                   (( old_vmem + proc_elem->vmem)/2);
+               } /* if */
+            } /* for job_list */
+         } /* for all processes */
+         closedir(proc_dir);
+      }
+   }
 #elif defined(AIX)
    {
       #define SIZE 16
-
       struct procsinfo pinfo[SIZE];
 
       int idx = 0, count;
@@ -2385,7 +2515,13 @@ static int psRetrieveOSJobData(void) {
 
       }
 
-#elif defined(ALPHA) || defined(FREEBSD) || defined(LINUX) || defined(SOLARIS) || defined(HP1164) || defined(DARWIN)
+/* AIX -> Linux: the original AIX port (2005, "PDC for AIX") collects the
+ * per-process data with getprocs() but never added AIX to this summing
+ * step, so vmem/maxvmem were not reported on AIX. The Linux translation
+ * of the collector delivers bytes like LINUX, so it is summed here. Real
+ * AIX is left unchanged: its vmem mixes pages (pi_dvm) and bytes
+ * (pi_tsize, pi_dsize) and must be fixed and verified on AIX first. */
+#elif defined(ALPHA) || defined(FREEBSD) || defined(LINUX) || defined(SOLARIS) || defined(HP1164) || defined(DARWIN) || (defined(AIX) && !defined(_AIX))
       {
          int proccount;
          lnk_link_t *currp, *nextp;

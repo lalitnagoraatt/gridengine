@@ -285,7 +285,9 @@ __FBSDID("$FreeBSD: src/lib/libc/stdlib/malloc.c,v 1.162 2008/02/06 02:59:54 jas
 #endif
 #include <sys/time.h>
 #include <sys/types.h>
-#ifndef MOZ_MEMORY_SOLARIS
+/* Rocky Linux 9 port: glibc >= 2.32 no longer provides <sys/sysctl.h>;
+ * sysctl() is only used by the MOZ_MEMORY_BSD code path. */
+#if !defined(MOZ_MEMORY_SOLARIS) && !defined(MOZ_MEMORY_LINUX)
 #include <sys/sysctl.h>
 #endif
 #include "tree.h"

@@ -684,8 +684,10 @@ writer()
 				continue;
 			}
 
-/* VDSUSP (delayed suspend job control character) does not exist on LINUX */         
-#if !defined(LINUX) && !defined(INTERIX)
+/* VDSUSP (delayed suspend job control character) does not exist on LINUX.
+ * AIX -> Linux: test the termios feature itself, so the AIX code path built
+ * on Linux skips it while real AIX keeps it */
+#if !defined(LINUX) && !defined(INTERIX) && defined(VDSUSP)
 			if (CCEQ(deftty.c_cc[VDSUSP], c)) {
 				bol = 1;
 				echo((int)c);

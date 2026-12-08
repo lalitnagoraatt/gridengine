@@ -80,6 +80,18 @@ set BDB_LIB_SUFFIX =
 # Relevant for Linux only:
 # http://gridengine.sunsource.net/issues/show_bug.cgi?id=2552
 set CORE_HOME = /tools/PKG/libcore/$buildarch
+#
+# Rocky Linux 9 / RHEL 9 port: use the distribution packages
+# (libdb-devel, openssl-devel) when the legacy /tools/PKG trees are absent.
+if ( `uname -s` == Linux ) then
+   if ( ! -d $BERKELEYDB_HOME && -f /usr/include/db.h ) then
+      set BERKELEYDB_HOME = /usr
+      set BDB_LIB_SUBDIR = ../lib64
+   endif
+   if ( ! -d $OPENSSL_HOME && -f /usr/include/openssl/ssl.h ) then
+      set OPENSSL_HOME = /usr
+   endif
+endif
 
 #
 # KRB_HOME the directory where the include and lib directory of kerberos is
@@ -143,11 +155,16 @@ if ( ! $?JAVA_HOME ) then
    set JAVA_BIN = `which \java`
 
    if ( -e "$JAVA_BIN" ) then
-      set JAVAV = `$JAVA_BIN -version |& head -1`
-      set JAVAV = `expr "$JAVAV" : 'java version "1\.\([0-9]\).*"'`
-
-      if ( $JAVAV >= 4 ) then
-         setenv JAVA_HOME `expr //$JAVA_BIN : '//\(.*\)/bin/.*'`
+      # Rocky Linux 9 / JDK 21 port: JDK 9+ prints 'openjdk version "21.0.x"'
+      # instead of 'java version "1.x"', and /usr/bin/java is a symlink chain
+      # (alternatives), so resolve it before deriving JAVA_HOME.
+      set JAVA_BIN = `readlink -f $JAVA_BIN`
+      set JAVAV = `$JAVA_BIN -version |& head -1 | sed -n 's/.*version "\([0-9.]*\).*/\1/p'`
+      set JAVAV_MAJOR = `echo "$JAVAV" | awk -F. '{ if ($1 == 1) print $2; else print $1 }'`
+      if ( "$JAVAV_MAJOR" != "" ) then
+         if ( $JAVAV_MAJOR >= 4 ) then
+            setenv JAVA_HOME `expr //$JAVA_BIN : '//\(.*\)/bin/.*'`
+         endif
       endif
    endif
 endif

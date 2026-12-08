@@ -70,6 +70,10 @@
 #if defined(INTERIX)
 #  include "wingrid.h"
 #endif
+#if defined(AIX) && !defined(_AIX)
+   /* AIX -> Linux: statfs() f_type replaces statvfs() f_basetype */
+#  include <sys/vfs.h>
+#endif
 
 static FILE *shepherd_error_fp=NULL;
 static FILE *shepherd_exit_status_fp=NULL;
@@ -943,6 +947,9 @@ static bool nfs_mounted(const char *path)
 #elif defined(INTERIX)
    struct statvfs buf;
    wl_statvfs(path, &buf);
+#elif defined(AIX) && !defined(_AIX)
+   struct statfs buf;
+   statfs(path, &buf);
 #else  
    struct statvfs buf;
    statvfs(path, &buf);
@@ -954,6 +961,10 @@ static bool nfs_mounted(const char *path)
    ret = (buf.f_type == 0x6969);
 #elif defined(INTERIX)
    ret = (strncasecmp("nfs", buf.f_fstypename, 3) == 0) ? true : false;
+#elif defined(AIX) && !defined(_AIX)
+   /* AIX: strncmp("nfs", f_basetype, 3); Linux: NFS_SUPER_MAGIC 0x6969
+    * covers nfs, nfs3 and nfs4 */
+   ret = (buf.f_type == 0x6969);
 #else
    ret = (strncmp("nfs", buf.f_basetype, 3) == 0) ? true : false;
 #endif

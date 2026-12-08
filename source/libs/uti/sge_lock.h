@@ -44,7 +44,9 @@
 #define SGE_USE_LOCK_FIFO
 #endif
 
-#if defined(LINUX)
+/* glibc <fcntl.h> defines LOCK_READ/LOCK_WRITE (also for the AIX code
+ * path compiled on Linux, therefore __linux__ and not only LINUX) */
+#if defined(LINUX) || defined(__linux__)
 #undef LOCK_READ
 #undef LOCK_WRITE
 #endif

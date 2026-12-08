@@ -95,7 +95,8 @@ ErrUsage()
    "   -renew_sdm <g>      renew certificate of a SDM daemon with\n" \
    "                       g=Common Name of the SDM daemon\n" \
    "   -days <days>        days of validity of the certificate\n" \
-   "   -sha1               use sha-1 instead of md5 as message digest\n" \
+   "   -sha1               use sha-1 instead of sha-256 as message digest\n" \
+   "                       (not accepted by OpenSSL 3 at default security level)\n" \
    "   -encryptkey         use des to encrypt the generated key with a passphrase\n" \
    "   -outdir <dir>       write to directory <dir>\n" \
    "   -cahost <host>      define CA hostname (CA master host)\n" \
@@ -1831,7 +1832,10 @@ indir=.
 userfile=""
 passinfile=""
 pkcs12outdir=""
-md="-md md5"
+# Rocky Linux 9 / OpenSSL 3 port: MD5 (and SHA-1) certificate signatures
+# are rejected by OpenSSL 3 at the default security level (and by the
+# RHEL 9 crypto policy), so CSP connections failed. Sign with SHA-256.
+md="-md sha256"
 nodes="-nodes"
 ksoutfile=""
 kspwfile=""

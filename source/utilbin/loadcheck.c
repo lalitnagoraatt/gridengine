@@ -317,8 +317,8 @@ char *m
 void check_core_binding()
 {
    /* try if it is possible to use plpa in case of Linux */
-   
-   #if defined(LINUX) 
+   /* (PLPA_LINUX: also the AIX code path built on Linux with hwloc) */
+   #if defined(LINUX) || defined(PLPA_LINUX)
    
       #if !defined(PLPA_LINUX)
       printf("Your UGE Linux version has no built-in core binding functionality!\n");
